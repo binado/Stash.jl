@@ -72,6 +72,19 @@ function _read_metadata(f::JLD2.JLDFile, key::String, path_str::String)
     end
 end
 
+function _read_string_metadata(f::JLD2.JLDFile, key::String, path_str::String)
+    value = _read_metadata(f, key, path_str)
+    if !(value isa AbstractString)
+        throw(
+            StorageFormatError(
+                path_str,
+                "malformed $key metadata: expected String, got $(typeof(value))",
+            ),
+        )
+    end
+    return String(value)
+end
+
 function _verify_snapshot_metadata(
         f::JLD2.JLDFile,
         path_str::String,
@@ -89,42 +102,29 @@ function _verify_snapshot_metadata(
         )
     end
 
-    stored_digest = _read_metadata(f, "argument_digest", path_str)
-    if !(stored_digest isa AbstractString)
-        throw(
-            StorageFormatError(
-                path_str,
-                "malformed argument_digest metadata: expected String, got $(typeof(stored_digest))",
-            ),
-        )
-    end
-    stored_digest_str = String(stored_digest)
-    if stored_digest_str != expected_digest
+    stored_digest = _read_string_metadata(f, "argument_digest", path_str)
+    if stored_digest != expected_digest
         throw(
             DigestMismatchError(
                 :argument_digest,
                 path_str,
                 expected_digest,
-                stored_digest_str,
+                stored_digest,
             ),
         )
     end
 
-    stored_result_type = _read_metadata(f, "result_type", path_str)
-    if !(stored_result_type isa AbstractString)
-        throw(
-            StorageFormatError(
-                path_str,
-                "malformed result_type metadata: expected String, got $(typeof(stored_result_type))",
-            ),
-        )
-    end
+    stored_result_type = _read_string_metadata(f, "result_type", path_str)
 
     if !haskey(f, "result")
         throw(StorageFormatError(path_str, "missing required dataset \"result\""))
     end
 
-    return String(stored_result_type)
+    for key in ("stash_version", "jld2_version", "julia_version")
+        _read_string_metadata(f, key, path_str)
+    end
+
+    return stored_result_type
 end
 
 function _validate_restored_result(
@@ -164,68 +164,66 @@ function _validate_restored_result(
     return result
 end
 
-# Map a format-1 snapshot read-only, verify its SHA-256 trailer and metadata
-# before restoring `result`, and validate the restored value.
 function read_snapshot(
         path::AbstractString,
         expected_digest::AbstractString,
         expected_return_type::Type = Any,
     )
     path_str = String(path)
-    expected_digest_str = String(expected_digest)
-
     return open(path_str, "r") do io
-        mapped = Mmap.mmap(io)
-        if length(mapped) <= TRAILER_BYTES
-            throw(
-                StorageFormatError(
-                    path_str,
-                    "truncated or empty cache entry: expected more than $TRAILER_BYTES bytes, got $(length(mapped))",
-                ),
-            )
-        end
+        read_snapshot(io, path_str, String(expected_digest), expected_return_type)
+    end
+end
 
-        payload_len = length(mapped) - TRAILER_BYTES
-        payload = @view mapped[1:payload_len]
-        trailer = @view mapped[(payload_len + 1):end]
-        actual_checksum = SHA.sha256(payload)
-        if actual_checksum != trailer
-            throw(
-                DigestMismatchError(
-                    :checksum,
-                    path_str,
-                    bytes2hex(trailer),
-                    bytes2hex(actual_checksum),
-                ),
-            )
-        end
-
-        f = try
-            JLD2.jldopen(mapped, "r")
-        catch err
-            throw(
-                StorageFormatError(
-                    path_str,
-                    "malformed JLD2 payload: $(sprint(showerror, err))",
-                ),
-            )
-        end
-
-        try
-            stored_result_type = _verify_snapshot_metadata(
-                f,
+# Map an open format-1 snapshot read-only, verify its SHA-256 trailer and
+# metadata before restoring `result`, and validate the restored value.
+function read_snapshot(
+        io::IOStream,
+        path_str::String,
+        expected_digest::String,
+        expected_return_type::Type,
+    )
+    mapped = Mmap.mmap(io)
+    if length(mapped) <= TRAILER_BYTES
+        throw(
+            StorageFormatError(
                 path_str,
-                expected_digest_str,
-            )
-            result = f["result"]
-            return _validate_restored_result(
-                result,
-                stored_result_type,
-                expected_return_type,
+                "truncated or empty cache entry: expected more than $TRAILER_BYTES bytes, got $(length(mapped))",
+            ),
+        )
+    end
+
+    payload_len = length(mapped) - TRAILER_BYTES
+    payload = @view mapped[1:payload_len]
+    trailer = @view mapped[(payload_len + 1):end]
+    actual_checksum = SHA.sha256(payload)
+    if actual_checksum != trailer
+        throw(
+            DigestMismatchError(
+                :checksum,
                 path_str,
-            )
-        finally
-            close(f)
-        end
+                bytes2hex(trailer),
+                bytes2hex(actual_checksum),
+            ),
+        )
+    end
+
+    f = try
+        JLD2.jldopen(mapped, "r")
+    catch err
+        throw(
+            StorageFormatError(
+                path_str,
+                "malformed JLD2 payload: $(sprint(showerror, err))",
+            ),
+        )
+    end
+
+    try
+        stored_result_type = _verify_snapshot_metadata(f, path_str, expected_digest)
+        result = f["result"]
+        return _validate_restored_result(result, stored_result_type, expected_return_type, path_str)
+    finally
+        close(f)
     end
 end

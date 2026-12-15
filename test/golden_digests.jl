@@ -40,7 +40,7 @@ using Test
                 j = 'λ',
             ),
         )
-        @test d3 == "688e017c9a1a34c46f5fcbec44b77c5e9f8629fbdf2a4f606c5f3f7df12abd7a"
+        @test d3 == "6abf9ac3009e43202c3a8c1ae7e4ca85453c7e78efe3b168403a574690054669"
 
         # Independent byte-level verification of the call envelope and format id.
         io = IOBuffer()
@@ -71,6 +71,30 @@ using Test
             Stash.call_digest("a", "bc", "sig", (;))
         @test Stash.call_digest("ns", "ab", "c", (;)) !=
             Stash.call_digest("ns", "a", "bc", (;))
+
+        z = Complex{Int8}(1, 2)
+        io = IOBuffer()
+        write_text = (out, s) -> write(out, htol(UInt64(ncodeunits(s))), codeunits(s))
+        for s in ("Stash.key.v1", "ns", "1", "f(x)")
+            write_text(io, s)
+        end
+        write(io, htol(UInt64(1)))
+        write_text(io, "x")
+
+        complex_type = "Base.Complex{Core.Int8}"
+        tuple_type = "Tuple{Base.Complex{Core.Int8}, Core.UInt8}"
+        complex_length = 8 + ncodeunits(complex_type) + (9 + 1) * 2
+        tuple_length = 8 + ncodeunits(tuple_type) + 8 + 9 + complex_length + 9 + 1
+        write(io, UInt8(0x15), htol(UInt64(tuple_length)))
+        write_text(io, tuple_type)
+        write(io, htol(UInt64(2)), UInt8(0x11), htol(UInt64(complex_length)))
+        write_text(io, complex_type)
+        write(io, UInt8(0x03), htol(UInt64(1)), Int8(1))
+        write(io, UInt8(0x03), htol(UInt64(1)), Int8(2))
+        write(io, UInt8(0x08), htol(UInt64(1)), UInt8(3))
+
+        @test Stash.call_digest("ns", "1", "f(x)", (x = (z, UInt8(3)),)) ==
+            bytes2hex(SHA.sha256(take!(io)))
     end
 
     @testset "Type distinctions" begin
@@ -149,6 +173,7 @@ using Test
         @test digest_of(Complex(1.0, 0.0)) != digest_of(1.0)
         @test digest_of(Complex{Int64}(1, 2)) != digest_of(Complex{Float64}(1, 2))
         @test digest_of(Complex{Float32}(1, 2)) != digest_of(Complex{Float64}(1, 2))
+        @test digest_of(Complex{Real}(Int8(1), Int8(2))) != digest_of(Complex{Int8}(1, 2))
 
         @test digest_of(Complex(-0.0, 0.0)) != digest_of(Complex(0.0, 0.0))
         @test digest_of(Complex(0.0, -0.0)) != digest_of(Complex(0.0, 0.0))
@@ -200,7 +225,7 @@ end
         "h(t, nt)",
         (t = (1, "two", :three), nt = (a = 1.5, b = (true, nothing))),
     )
-    @test d_tuple == "0821a2b00064080ac4172a494a84bd886188e1a2d4240f4e50fa0a6b5d21350a"
+    @test d_tuple == "32e214da9bcba2026d3488cbe0d96de213a91d7d4e04606b69e52169b9bfb579"
 
     d_vec_dict = Stash.call_digest(
         "MyMod.col",
@@ -208,7 +233,7 @@ end
         "h(v, d)",
         (v = ["alpha", "beta"], d = Dict("b" => 2, "a" => 1)),
     )
-    @test d_vec_dict == "b9d9755c384080d62a12485fed88532b11e6e94f33c412d5a36bbe5214e93d59"
+    @test d_vec_dict == "5783c8510f908e74e07740053fd375877d47307b76d50af759ac9179300c0862"
 
     d_dense = Stash.call_digest(
         "MyMod.col",
@@ -219,7 +244,7 @@ end
             z = Complex{Float64}[Complex(NaN, 1.0), Complex(2.0, -0.0)],
         ),
     )
-    @test d_dense == "2402be3980d4306fc02c37699ea42024d9edff698a0731b493cf7dce31899abc"
+    @test d_dense == "484a003e664cc488df56f5996c7920b1670730cd7caf7e0c328b7c7c109e9dc4"
 
     d_proj = Stash.call_digest(
         "MyMod.col",
@@ -227,5 +252,5 @@ end
         "h(g)",
         (g = GoldenFixtures.Grid(0.0, 1.0, 10),),
     )
-    @test d_proj == "62cc64b503aff04454b8aa5deade3a8d5b46ca2019d6789035f5008d9957cbb0"
+    @test d_proj == "ed316663af99024d75f001750aa5127e71d3b5ddc3b22d337afc9389c16bfe1b"
 end

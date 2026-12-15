@@ -3,7 +3,11 @@ using Stash
 using Test
 
 module DigestFixturesA
+    using Random: MersenneTwister
     using Stash
+
+    const ROOT = mktempdir()
+    @stash directory = ROOT namespace = "first_is_signed" first_is_signed(v) = first(v) isa Int8
 
     struct Point
         x::Int
@@ -58,6 +62,19 @@ module DigestFixturesA
     end
 
     Stash.cachekey(w::DictWrap) = w.d
+
+    struct CountingProjection
+        calls::Base.RefValue{Int}
+    end
+
+    function Stash.cachekey(p::CountingProjection)
+        p.calls[] += 1
+        return (Int8[1, 2],)
+    end
+
+    Stash.cachekey(::typeof(sin)) = "sin"
+    Stash.cachekey(::MersenneTwister) = "rng"
+    Stash.cachekey(r::UnitRange{Int}) = collect(r)
 end
 
 module DigestFixturesB
@@ -157,6 +174,22 @@ Stash.cachekey(::Int128) = "pirated-int128"
             digest_of(Complex{Float64}[Complex(NaN, 2.0)])
     end
 
+    @testset "Union element types" begin
+        T = Union{Int8, UInt8}
+        signed = T[Int8(1)]
+        unsigned = T[UInt8(1)]
+
+        @test digest_of(signed) != digest_of(unsigned)
+        @test cachepath(DigestFixturesA.first_is_signed, signed) !=
+            cachepath(DigestFixturesA.first_is_signed, unsigned)
+        @test DigestFixturesA.first_is_signed(signed)
+        @test !DigestFixturesA.first_is_signed(unsigned)
+        @test_throws Stash.ValueTypeError digest_of(reshape(signed, 1, 1))
+
+        C = Complex{T}
+        @test digest_of(C[C(Int8(1), Int8(2))]) != digest_of(C[C(UInt8(1), UInt8(2))])
+    end
+
     @testset "Mutation" begin
         vec = [1, 2, 3]
         d0 = digest_of(vec)
@@ -206,6 +239,13 @@ Stash.cachekey(::Int128) = "pirated-int128"
         # Built-in encoder takes precedence over Stash.cachekey
         @test digest_of(Int128(5)) != digest_of("pirated-int128")
         @test digest_of(Int128(5)) != digest_of(Int64(5))
+    end
+
+    @testset "Projection evaluated once per occurrence" begin
+        calls = Ref(0)
+        projected = DigestFixturesA.CountingProjection(calls)
+        digest_of((a = projected, b = projected))
+        @test calls[] == 2
     end
 
     @testset "Sibling reuse" begin
@@ -297,5 +337,12 @@ Stash.cachekey(::Int128) = "pirated-int128"
         err_tup_complex = catch_vte((Complex(BigFloat(1.0), BigFloat(2.0)),))
         @test err_tup_complex isa Stash.ValueTypeError
         @test err_tup_complex.path == "x[1].re"
+    end
+
+    @testset "Forbidden values with projections" begin
+        for bad in (sin, Random.MersenneTwister(1), 1:5)
+            @test applicable(Stash.cachekey, bad)
+            @test_throws Stash.ValueTypeError digest_of(bad)
+        end
     end
 end

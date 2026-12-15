@@ -11,6 +11,8 @@ function _macro_arg_error(mod::Module, ex)
 end
 
 @testset "Binding and macro expansion" begin
+    root = mktempdir()
+
     @testset "Macro syntax and unsupported definitions" begin
         mod = Module(:StashSyntaxErrors)
         Core.eval(mod, :(using Stash))
@@ -97,7 +99,7 @@ end
             Stash.CacheConfig("custom_cache", "custom.ns", "7")
 
         # Second cached method without declaration is rejected; uncached overload is allowed
-        Core.eval(mod, :(@stash inline_only(x::Vector) = sum(x)))
+        Core.eval(mod, :(@stash directory = $root inline_only(x::Vector) = sum(x)))
         Core.eval(mod, :(inline_only(x::Number) = x * 2))
         @test mod.inline_only(3) == 6
         @test mod.inline_only([1, 2]) == 3
@@ -113,10 +115,10 @@ end
         # Declaration followed by multiple cached methods and an uncached overload
         Core.eval(
             mod,
-            :(@stash directory = "results" namespace = "analysis.fit" version = "2" function fit end),
+            :(@stash directory = $root namespace = "analysis.fit" version = "2" function fit end),
         )
         @test Stash.cache_config(mod.fit) ==
-            Stash.CacheConfig("results", "analysis.fit", "2")
+            Stash.CacheConfig(root, "analysis.fit", "2")
         @test_throws ArgumentError Core.eval(
             mod,
             :(@stash function fit end),
@@ -186,7 +188,7 @@ end
                     default_hits[] += 1
                     return default_hits[]
                 end
-                @stash ignore = (:workers,) function sim(x, y = next_default(); seed = 42, workers = 4)
+                @stash directory = $root ignore = (:workers,) function sim(x, y = next_default(); seed = 42, workers = 4)
                     return (x, y, seed, workers)
                 end
             end,
@@ -221,7 +223,7 @@ end
         Core.eval(
             mod,
             quote
-                @stash function varfn(x, args...; k = 1, kwargs...)
+                @stash directory = $root function varfn(x, args...; k = 1, kwargs...)
                     return (x, args, k, kwargs)
                 end
                 @stash ignore = (:args, :kwargs) function varign(x, args...; k = 1, kwargs...)
@@ -256,11 +258,11 @@ end
         Core.eval(
             mod,
             quote
-                @stash function typed_fn(x::T)::Float64 where {T <: Real}
+                @stash directory = $root function typed_fn(x::T)::Float64 where {T <: Real}
                     return x + 1
                 end
 
-                @stash function poly end
+                @stash directory = $root function poly end
                 @stash poly(x::Any, y::Int = 1) = (:broad, x, y)
                 @stash poly(x::Int, y::Int) = (:specific_cached, x, y)
                 poly(x::Number) = (:uncached_number, x)
@@ -286,5 +288,67 @@ end
         b_spec = Stash._bind_call(mod.poly, 3, 4)
         @test b_spec.retained == ((:x, 3), (:y, 4))
         @test b_spec.signature == "(Int, Int)"
+    end
+
+    @testset "Optional and keyword dispatch winners" begin
+        mod = Module(:StashForwarding)
+        Core.eval(mod, :(using Stash))
+        Core.eval(
+            mod,
+            quote
+                const pos_hits = Ref(0)
+                const kw_hits = Ref(0)
+                next_pos() = (pos_hits[] += 1; 2)
+                next_kw() = (kw_hits[] += 1; 7)
+
+                @stash directory = $root function cached end
+                @stash cached(x, y = next_pos()) = (:broad, x, y)
+                @stash cached(x, y::Int) = (:specific, x, y)
+
+                @stash directory = $root uncached(x, y = next_pos(), z = y + 1) = (:broad, x, y, z)
+                uncached(x, y::Int) = (:uncached, x, y)
+
+                @stash directory = $root function keyword end
+                @stash keyword(x, y = next_pos(); seed = 0, tag = :none) = (:broad, x, y, seed, tag)
+                @stash keyword(x::Int, y::Int; seed = next_kw(), tag = :none) = (:specific, x, y, seed, tag)
+                keyword(x::Int) = :positional
+            end,
+        )
+
+        @test mod.cached(3) === (:specific, 3, 2)
+        @test mod.pos_hits[] == 1
+        @test cachepath(mod.cached, 3) == cachepath(mod.cached, 3, 2)
+        @test mod.pos_hits[] == 2
+        @test refresh(mod.cached, 3) === (:specific, 3, 2)
+        @test mod.pos_hits[] == 3
+
+        @test mod.uncached(3) === (:uncached, 3, 2)
+        @test mod.pos_hits[] == 4
+        @test_throws ArgumentError refresh(mod.uncached, 3)
+        @test mod.pos_hits[] == 5
+
+        @test mod.keyword(3) === :positional
+        @test_throws ArgumentError cachepath(mod.keyword, 3)
+        @test mod.pos_hits[] == 5
+        @test mod.keyword(3; tag = :test) === (:specific, 3, 2, 7, :test)
+        @test (mod.pos_hits[], mod.kw_hits[]) == (6, 1)
+        @test cachepath(mod.keyword, 3; tag = :test) ==
+            cachepath(mod.keyword, 3, 2; tag = :test, seed = 7)
+        @test (mod.pos_hits[], mod.kw_hits[]) == (7, 2)
+        @test exists(mod.keyword, 3; tag = :test)
+        @test (mod.pos_hits[], mod.kw_hits[]) == (8, 3)
+        @test refresh(mod.keyword, 3; tag = :test) === (:specific, 3, 2, 7, :test)
+        @test (mod.pos_hits[], mod.kw_hits[]) == (9, 4)
+    end
+
+    @testset "Parameters can share the function name" begin
+        mod = Module(:StashShadowedName)
+        Core.eval(mod, :(using Stash))
+        Core.eval(mod, :(@stash directory = $root shadow(shadow = 1) = shadow))
+        Core.eval(mod, :(@stash directory = $root kwshadow(; kwshadow = 2) = kwshadow))
+        @test @inferred(mod.shadow()) == 1
+        @test @inferred(mod.kwshadow(; kwshadow = 3)) == 3
+        @test exists(mod.shadow, 1)
+        @test exists(mod.kwshadow; kwshadow = 3)
     end
 end

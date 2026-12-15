@@ -4,6 +4,7 @@ using Test
 const _CALLS_ROOT = mktempdir()
 
 module CallsTestMod
+    using JLD2: JLD2
     using Stash
     using ..Main: _CALLS_ROOT
 
@@ -81,6 +82,25 @@ module CallsTestMod
         EXECS[] += 1
         MODE[] === :bad_ret && return sin
         return x + 1
+    end
+
+    struct FileBackedValue
+        path::String
+        contents::String
+    end
+
+    struct FileBackedWire
+        path::String
+    end
+
+    JLD2.writeas(::Type{FileBackedValue}) = FileBackedWire
+    JLD2.wconvert(::Type{FileBackedWire}, value::FileBackedValue) = FileBackedWire(value.path)
+    JLD2.rconvert(::Type{FileBackedValue}, wire::FileBackedWire) =
+        FileBackedValue(wire.path, read(wire.path, String))
+
+    @stash directory = ROOT function file_backed(path::String)
+        EXECS[] += 1
+        return FileBackedValue(path, "computed")
     end
 end
 
@@ -232,6 +252,18 @@ try
                 wait(invalidator)
             end
             @test reader_err[] === nothing
+        end
+
+        @testset "Missing dependency during restoration propagates" begin
+            M.EXECS[] = 0
+            dependency = joinpath(_CALLS_ROOT, "dependency.txt")
+            @test M.file_backed(dependency).contents == "computed"
+            @test_throws SystemError M.file_backed(dependency)
+            @test M.EXECS[] == 1
+
+            write(dependency, "restored")
+            @test M.file_backed(dependency).contents == "restored"
+            @test M.EXECS[] == 1
         end
 
         @testset "Broken hits never execute body, and refresh repairs or preserves" begin

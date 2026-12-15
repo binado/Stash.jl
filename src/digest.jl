@@ -1,3 +1,5 @@
+using Random: AbstractRNG
+
 """
     Stash.cachekey(x)
 
@@ -6,8 +8,9 @@ Extension hook for hashing user-defined types in `@stash` cache keys.
 Built-in encoders take precedence over `Stash.cachekey`. To make a custom type
 hashable, define a `Stash.cachekey` method returning a supported built-in value
 (such as a tuple, named tuple, primitive, string, or dense array) that captures
-everything `x` contributes to the computation. Returning a value of the same type
-or an unsupported type raises [`Stash.ValueTypeError`](@ref).
+everything `x` contributes to the computation. Functions, random number
+generators, and unsupported arrays cannot be used as keys. Returning a value of
+the same type or an unsupported type raises [`Stash.ValueTypeError`](@ref).
 
 ```julia
 struct Grid
@@ -20,9 +23,6 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
 ```
 """
 function cachekey end
-
-# Internal digest interface implemented by T02 / T07 and consumed by T06 / T08.
-function call_digest end
 
 const KEY_FORMAT_ID = "Stash.key.v1"
 
@@ -57,20 +57,16 @@ struct DigestEncoder
     ctx::SHA.SHA256_CTX
     scratch::Vector{UInt8}
     active::Base.IdSet{Any}
-end
-
-function DigestEncoder(ctx::SHA.SHA256_CTX, scratch::Vector{UInt8})
-    return DigestEncoder(ctx, scratch, Base.IdSet{Any}())
+    frame::IOBuffer
 end
 
 function DigestEncoder()
-    return DigestEncoder(SHA.SHA256_CTX(), Vector{UInt8}(undef, 16), Base.IdSet{Any}())
+    return DigestEncoder(SHA.SHA256_CTX(), Vector{UInt8}(undef, 16), Base.IdSet{Any}(), IOBuffer())
 end
 
 function feed_u8!(enc::DigestEncoder, b::UInt8)
     enc.scratch[1] = b
-    SHA.update!(enc.ctx, @view enc.scratch[1:1])
-    return nothing
+    return feed_bytes!(enc, @view enc.scratch[1:1])
 end
 
 function feed_le!(enc::DigestEncoder, x::T) where {T <: Unsigned}
@@ -78,8 +74,7 @@ function feed_le!(enc::DigestEncoder, x::T) where {T <: Unsigned}
     @inbounds for i in 1:n
         enc.scratch[i] = (x >> (8 * (i - 1))) % UInt8
     end
-    SHA.update!(enc.ctx, @view enc.scratch[1:n])
-    return nothing
+    return feed_bytes!(enc, @view enc.scratch[1:n])
 end
 
 function feed_u64!(enc::DigestEncoder, x::UInt64)
@@ -87,7 +82,11 @@ function feed_u64!(enc::DigestEncoder, x::UInt64)
 end
 
 function feed_bytes!(enc::DigestEncoder, bytes::AbstractVector{UInt8})
-    SHA.update!(enc.ctx, bytes)
+    if iszero(position(enc.frame))
+        SHA.update!(enc.ctx, bytes)
+    else
+        write(enc.frame, bytes)
+    end
     return nothing
 end
 
@@ -108,6 +107,24 @@ end
 function feed_node_bytes!(enc::DigestEncoder, tag::UInt8, bytes::AbstractVector{UInt8})
     feed_node!(enc, tag, UInt64(length(bytes)))
     feed_bytes!(enc, bytes)
+    return nothing
+end
+
+# Composite payloads with unknown lengths share a buffer. Patch each length after
+# writing the children, then feed the completed outer frame to SHA.
+function with_frame!(f, enc::DigestEncoder, tag::UInt8)
+    frame = enc.frame
+    start = position(frame)
+    write(frame, tag, UInt64(0))
+    payload_start = position(frame)
+    f()
+    stop = position(frame)
+    seek(frame, start + sizeof(tag))
+    write(frame, htol(UInt64(stop - payload_start)))
+    seek(frame, stop)
+    if iszero(start)
+        SHA.update!(enc.ctx, take!(frame))
+    end
     return nothing
 end
 
@@ -171,9 +188,11 @@ function encode_value!(enc::DigestEncoder, val::Float64, ::String)
 end
 
 function encode_value!(enc::DigestEncoder, val::Complex, path::String)
-    feed_node!(enc, TAG_COMPLEX, UInt64(2))
-    encode_value!(enc, real(val), string(path, ".re"))
-    encode_value!(enc, imag(val), string(path, ".im"))
+    with_frame!(enc, TAG_COMPLEX) do
+        feed_type!(enc, typeof(val))
+        encode_value!(enc, real(val), string(path, ".re"))
+        encode_value!(enc, imag(val), string(path, ".im"))
+    end
     return nothing
 end
 
@@ -194,9 +213,8 @@ function encode_value!(enc::DigestEncoder, val::Char, ::String)
     return nothing
 end
 
-function feed_type!(enc::DigestEncoder, ::Type{T}) where {T}
-    return feed_utf8!(enc, sprint(show, T; context = :module => nothing))
-end
+type_name(T::Type) = sprint(show, T; context = :module => nothing)
+feed_type!(enc::DigestEncoder, T::Type) = feed_utf8!(enc, type_name(T))
 
 function with_active!(f, enc::DigestEncoder, val, path::String)
     if val in enc.active
@@ -231,9 +249,9 @@ const SupportedRealBits = Union{
     Float64,
 }
 
-is_supported_dense_eltype(::Type{T}) where {T <: SupportedRealBits} = true
-is_supported_dense_eltype(::Type{Complex{T}}) where {T <: SupportedRealBits} = true
-is_supported_dense_eltype(::Type) = false
+function is_supported_dense_eltype(T::Type)
+    return isbitstype(T) && T <: Union{SupportedRealBits, Complex{<:SupportedRealBits}}
+end
 
 encode_dense_element!(enc::DigestEncoder, v::Bool) = feed_u8!(enc, v ? 0x01 : 0x00)
 encode_dense_element!(enc::DigestEncoder, v::SupportedIntBits) = feed_le!(enc, unsigned(v))
@@ -260,31 +278,36 @@ function encode_dense_element!(enc::DigestEncoder, v::Complex)
 end
 
 function encode_value!(enc::DigestEncoder, val::Tuple, path::String)
-    feed_u8!(enc, TAG_TUPLE)
-    feed_type!(enc, typeof(val))
-    feed_u64!(enc, UInt64(length(val)))
-    for (i, elem) in enumerate(val)
-        encode_value!(enc, elem, string(path, "[", i, "]"))
+    with_frame!(enc, TAG_TUPLE) do
+        feed_type!(enc, typeof(val))
+        feed_u64!(enc, UInt64(length(val)))
+        for (i, elem) in enumerate(val)
+            encode_value!(enc, elem, string(path, "[", i, "]"))
+        end
     end
     return nothing
 end
 
 function encode_value!(enc::DigestEncoder, val::NamedTuple, path::String)
-    feed_u8!(enc, TAG_NAMEDTUPLE)
-    feed_type!(enc, typeof(val))
-    feed_u64!(enc, UInt64(length(val)))
-    for (name, elem) in pairs(val)
-        name_str = String(name)
-        feed_utf8!(enc, name_str)
-        encode_value!(enc, elem, string(path, ".", name_str))
+    with_frame!(enc, TAG_NAMEDTUPLE) do
+        feed_type!(enc, typeof(val))
+        feed_u64!(enc, UInt64(length(val)))
+        for (name, elem) in pairs(val)
+            name_str = String(name)
+            feed_utf8!(enc, name_str)
+            encode_value!(enc, elem, string(path, ".", name_str))
+        end
     end
     return nothing
 end
 
 function encode_value!(enc::DigestEncoder, val::Array{T, N}, path::String) where {T, N}
     if is_supported_dense_eltype(T)
-        feed_u8!(enc, TAG_ARRAY)
-        feed_type!(enc, T)
+        name = type_name(T)
+        # The type length, rank, dimensions and element count each use a UInt64.
+        len = ncodeunits(name) + sizeof(UInt64) * (N + 3) + sizeof(T) * length(val)
+        feed_node!(enc, TAG_ARRAY, UInt64(len))
+        feed_utf8!(enc, name)
         feed_u64!(enc, UInt64(N))
         for d in size(val)
             feed_u64!(enc, UInt64(d))
@@ -296,11 +319,12 @@ function encode_value!(enc::DigestEncoder, val::Array{T, N}, path::String) where
         return nothing
     elseif N == 1
         with_active!(enc, val, path) do
-            feed_u8!(enc, TAG_VECTOR)
-            feed_type!(enc, typeof(val))
-            feed_u64!(enc, UInt64(length(val)))
-            for (i, elem) in pairs(val)
-                encode_value!(enc, elem, string(path, "[", i, "]"))
+            with_frame!(enc, TAG_VECTOR) do
+                feed_type!(enc, typeof(val))
+                feed_u64!(enc, UInt64(length(val)))
+                for (i, elem) in pairs(val)
+                    encode_value!(enc, elem, string(path, "[", i, "]"))
+                end
             end
         end
         return nothing
@@ -311,38 +335,39 @@ end
 
 function encode_value!(enc::DigestEncoder, val::Dict{String, V}, path::String) where {V}
     with_active!(enc, val, path) do
-        feed_u8!(enc, TAG_DICT)
-        feed_type!(enc, typeof(val))
-        feed_u64!(enc, UInt64(length(val)))
-        for k in sort!(collect(keys(val)))
-            feed_utf8!(enc, k)
-            encode_value!(enc, val[k], string(path, "[", repr(k), "]"))
+        with_frame!(enc, TAG_DICT) do
+            feed_type!(enc, typeof(val))
+            feed_u64!(enc, UInt64(length(val)))
+            for k in sort!(collect(keys(val)))
+                feed_utf8!(enc, k)
+                encode_value!(enc, val[k], string(path, "[", repr(k), "]"))
+            end
         end
     end
     return nothing
 end
 
 function encode_value!(enc::DigestEncoder, val::Any, path::String)
-    if !applicable(cachekey, val)
+    if val isa Union{Function, AbstractRNG, AbstractArray} || !applicable(cachekey, val)
         throw(ValueTypeError(path, "unsupported value of type $(typeof(val))"))
     end
     T = typeof(val)
-    mod_path = join(fullname(parentmodule(T)), ".")
-    type_name = sprint(show, T; context = :module => nothing)
+    proj_path = string(path, ".<cachekey>")
     with_active!(enc, val, path) do
         proj = cachekey(val)
         if typeof(proj) === T
             throw(
                 ValueTypeError(
-                    string(path, ".<cachekey>"),
+                    proj_path,
                     "Stash.cachekey returned value of the same type $(typeof(proj))",
                 ),
             )
         end
-        feed_u8!(enc, TAG_CACHEKEY)
-        feed_utf8!(enc, mod_path)
-        feed_utf8!(enc, type_name)
-        encode_value!(enc, proj, string(path, ".<cachekey>"))
+        with_frame!(enc, TAG_CACHEKEY) do
+            feed_utf8!(enc, join(fullname(parentmodule(T)), "."))
+            feed_type!(enc, T)
+            encode_value!(enc, proj, proj_path)
+        end
     end
     return nothing
 end

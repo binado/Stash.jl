@@ -53,8 +53,8 @@ function publish_atomic(f, dest::AbstractString)
         if !published
             try
                 rm(tmp_path; force = true)
-            catch
-                # Preserve the original exception if temporary cleanup fails.
+            catch err
+                @warn "Failed to remove temporary cache file" path = tmp_path exception = (err, catch_backtrace())
             end
         end
     end

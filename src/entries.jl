@@ -19,14 +19,16 @@ struct CacheConfig
     version::String
 end
 
-function validate_directory(directory::AbstractString)
-    isempty(directory) && throw(ArgumentError("directory must be a nonempty string"))
+function validate_directory(directory)
+    (directory isa AbstractString && !isempty(directory)) ||
+        throw(ArgumentError("directory must be a nonempty string"))
     occursin('\0', directory) && throw(ArgumentError("directory must not contain NUL bytes"))
     return String(directory)
 end
 
-function validate_path_component(value::AbstractString, name::AbstractString)
-    isempty(value) && throw(ArgumentError("$name must be a nonempty string"))
+function validate_path_component(value, name::AbstractString)
+    (value isa AbstractString && !isempty(value)) ||
+        throw(ArgumentError("$name must be a nonempty string"))
     (value == "." || value == "..") &&
         throw(ArgumentError("$name must not be \".\" or \"..\""))
     occursin('\0', value) && throw(ArgumentError("$name must not contain NUL bytes"))
@@ -35,19 +37,9 @@ function validate_path_component(value::AbstractString, name::AbstractString)
     return String(value)
 end
 
-function validate_config(cfg::CacheConfig)
-    return CacheConfig(
-        validate_directory(cfg.directory),
-        validate_path_component(cfg.namespace, "namespace"),
-        validate_path_component(cfg.version, "version"),
-    )
-end
+validate_config(cfg::CacheConfig) = validate_config(cfg.directory, cfg.namespace, cfg.version)
 
-function validate_config(
-        directory::AbstractString,
-        namespace::AbstractString,
-        version::AbstractString,
-    )
+function validate_config(directory, namespace, version)
     return CacheConfig(
         validate_directory(directory),
         validate_path_component(namespace, "namespace"),

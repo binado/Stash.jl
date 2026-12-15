@@ -39,8 +39,17 @@ JLD2.wconvert(::Type{HookFailWire}, v::HookFailValue) = HookFailWire(v.x)
 JLD2.rconvert(::Type{HookFailValue}, ::HookFailWire) =
     throw(HookFailureError("restoration hook exploded"))
 
-function write_signed_fixture(f::Function, path::AbstractString)
+const FIXTURE_DIAGNOSTICS = (
+    "stash_version" => "0.0.1-old",
+    "jld2_version" => "0.0.1-old",
+    "julia_version" => "1.0.0-old",
+)
+
+function write_signed_fixture(f::Function, path::AbstractString; diagnostics = FIXTURE_DIAGNOSTICS)
     JLD2.jldopen(path, "w") do file
+        for (key, value) in diagnostics
+            file[key] = value
+        end
         f(file)
         return nothing
     end
@@ -103,9 +112,6 @@ end
                 f["argument_digest"] = digest_a
                 f["result_type"] = string(Int)
                 f["result"] = 123
-                f["stash_version"] = "0.0.1-old"
-                f["jld2_version"] = "0.0.1-old"
-                f["julia_version"] = "1.0.0-old"
             end
             @test Stash.read_snapshot(diag_path, digest_a, Int) === 123
         end
@@ -351,6 +357,32 @@ end
                 end
                 @test err isa Stash.StorageFormatError
                 @test err.path == path
+            end
+        end
+    end
+
+    @testset "Missing and malformed diagnostic metadata" begin
+        mktempdir() do dir
+            for (key, _) in FIXTURE_DIAGNOSTICS, invalid in (nothing, 123)
+                diagnostics = filter(field -> first(field) != key, FIXTURE_DIAGNOSTICS)
+                path = joinpath(dir, "invalid_$key.jld2")
+                write_signed_fixture(path; diagnostics) do f
+                    f["format_version"] = 1
+                    f["argument_digest"] = digest_a
+                    f["result_type"] = string(HookFailValue)
+                    f["result"] = HookFailValue(1)
+                    invalid === nothing || (f[key] = invalid)
+                end
+                problem = invalid === nothing ? "missing required metadata" : "malformed"
+                err = try
+                    Stash.read_snapshot(path, digest_a)
+                    nothing
+                catch e
+                    e
+                end
+                @test err isa Stash.StorageFormatError
+                @test err.path == path
+                @test occursin(problem, err.message) && occursin(key, err.message)
             end
         end
     end
