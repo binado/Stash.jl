@@ -51,6 +51,20 @@ end
 cache_config(::Any) = nothing
 
 """
+    load(f, args...; kwargs...)
+
+Read and validate the entry for `f(args...; kwargs...)` and return the stored
+value with the same inferred return type as the call. Dispatch and default
+arguments are resolved as for an ordinary call. The function body never runs
+and no cache files or directories are created or changed.
+
+Raises [`Stash.CacheMissError`](@ref) if the entry is absent or `ArgumentError`
+if the selected method is uncached. Validation and restoration errors propagate
+as on an ordinary cache hit.
+"""
+function load end
+
+"""
     refresh(f, args...; kwargs...)
 
 Recompute the cached method selected by `f(args...; kwargs...)` without reading
@@ -253,6 +267,17 @@ function refresh(f::F, args...; kwargs...) where {F}
     result = bc.impl(bc.args...)
     publish_atomic(tmp -> write_snapshot(tmp, digest, result), path)
     return result::T
+end
+
+function load(f::F, args...; kwargs...) where {F}
+    T = _infer_call_return_type(f, args, kwargs)
+    bc, cfg, digest = _resolve_call_target(f, args...; kwargs...)
+    path = entry_path(cfg, digest)
+    # The bound arguments can narrow the return type used to validate the entry.
+    expected_type = _infer_return_type(bc.impl, typeof(bc.args))
+    hit = _try_read_entry(cfg, path, digest, expected_type)
+    hit isa _CacheMiss && throw(CacheMissError(path))
+    return hit::T
 end
 
 function exists(f, args...; kwargs...)

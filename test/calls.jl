@@ -161,6 +161,8 @@ try
             @test M.EXECS[] == 2
             @test M.over(2) == (:int, 1) # hits (:int, 1) because x is ignored
             @test M.over(2.0) == (:float, 1.0) # hits (:float, 1.0)
+            @test load(M.over, 2) == (:int, 1)
+            @test load(M.over, 2.0) == (:float, 1.0)
             @test M.EXECS[] == 2
             @test cachepath(M.over, 1) != cachepath(M.over, 1.0)
 
@@ -193,7 +195,7 @@ try
             @test cache_info(M.mixed) == Stash.CacheInfo(0, Int64(0))
 
             # Operations targeting uncached winner raise ArgumentError (never fall back)
-            for op in (refresh, exists, cachepath, invalidate!)
+            for op in (load, refresh, exists, cachepath, invalidate!)
                 @test_throws ArgumentError op(M.mixed, 7)
                 @test_throws ArgumentError op(M.uncached_fn, 1)
             end
@@ -204,7 +206,7 @@ try
             @test M.EXECS[] == 3
 
             # Julia call errors are preserved on operations
-            for op in (refresh, exists, cachepath, invalidate!)
+            for op in (load, refresh, exists, cachepath, invalidate!)
                 @test_throws UndefKeywordError op(M.reqkw, 1)
                 @test_throws TypeError op(M.reqkw, 1; a = "bad")
                 @test_throws MethodError op(M.reqkw, 1, 2)
@@ -212,11 +214,35 @@ try
             end
 
             # Unsupported inputs raise ValueTypeError before any filesystem I/O
-            for op in (M.f_any, refresh, exists, cachepath, invalidate!)
+            for op in (M.f_any, load, refresh, exists, cachepath, invalidate!)
                 args = op === M.f_any ? (sin,) : (M.f_any, sin)
                 @test_throws Stash.ValueTypeError op(args...)
             end
             @test !ispath(joinpath(_CALLS_ROOT, "no_io_root"))
+        end
+
+        @testset "Read-only loads" begin
+            M.EXECS[] = 0
+            M.POS_DEFAULTS[] = 0
+            M.KW_DEFAULTS[] = 0
+
+            missing_root = joinpath(_CALLS_ROOT, "no_io_root")
+            @test_throws Stash.CacheMissError(cachepath(M.f_any, 1)) load(M.f_any, 1)
+            @test !ispath(missing_root)
+
+            x = 6
+            p = cachepath(M.sim, x, 10; seed = 100)
+            @test_throws Stash.CacheMissError(p) load(M.sim, x)
+            @test !ispath(p)
+            @test M.POS_DEFAULTS[] == 1
+            @test M.KW_DEFAULTS[] == 1
+            @test M.EXECS[] == 0
+
+            @test M.sim(x, 10; seed = 100) == 116
+            @test load(M.sim, x; workers = 8) == 116
+            @test M.POS_DEFAULTS[] == 2
+            @test M.KW_DEFAULTS[] == 2
+            @test M.EXECS[] == 1
         end
 
         @testset "Open-time absence and concurrent invalidation" begin
@@ -259,10 +285,12 @@ try
             dependency = joinpath(_CALLS_ROOT, "dependency.txt")
             @test M.file_backed(dependency).contents == "computed"
             @test_throws SystemError M.file_backed(dependency)
+            @test_throws SystemError load(M.file_backed, dependency)
             @test M.EXECS[] == 1
 
             write(dependency, "restored")
             @test M.file_backed(dependency).contents == "restored"
+            @test load(M.file_backed, dependency).contents == "restored"
             @test M.EXECS[] == 1
         end
 
@@ -285,6 +313,8 @@ try
             end
             @test err_chk isa Stash.DigestMismatchError
             @test err_chk.check === :checksum
+            @test_throws Stash.DigestMismatchError load(M.compute, 1)
+            @test read(p1) == bytes1
             @test M.EXECS[] == 1
 
             # Refresh repairs damaged regular file without reading it
@@ -328,6 +358,7 @@ try
             end
             @test err_type isa Stash.StorageFormatError
             @test occursin("version", lowercase(err_type.message))
+            @test_throws Stash.StorageFormatError load(M.compute, 1)
             @test M.EXECS[] == 5
             @test refresh(M.compute, 1) == 101
             @test M.EXECS[] == 6
@@ -365,6 +396,7 @@ try
             write(target_file, "x")
             symlink(target_file, p3)
             @test_throws Stash.StorageFormatError M.compute(3)
+            @test_throws Stash.StorageFormatError load(M.compute, 3)
             @test_throws Stash.StorageFormatError refresh(M.compute, 3)
             @test_throws Stash.StorageFormatError exists(M.compute, 3)
             @test_throws Stash.StorageFormatError invalidate!(M.compute, 3)

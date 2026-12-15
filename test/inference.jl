@@ -97,6 +97,8 @@ try
 
             r5 = @inferred M.inf_concrete(5; scale = 3)
             @test r5 == (val = 15, tag = "ok")
+            @test (@inferred load(M.inf_concrete, 5)) == r2
+            @test (@inferred load(M.inf_concrete, 5; scale = 3)) == r5
             @test M.EXEC_COUNT[] == 3
 
             r6 = @inferred refresh(M.inf_concrete, 5; scale = 3)
@@ -109,10 +111,13 @@ try
             @test expected == Any[Union{Int, String}]
             @test Base.return_types(M.inf_union, (Int,)) == expected
             @test Base.return_types(refresh, (typeof(M.inf_union), Int)) == expected
+            @test Base.return_types(load, (typeof(M.inf_union), Int)) == expected
 
             M.EXEC_COUNT[] = 0
             @test M.inf_union(3) === 3
             @test M.inf_union(-1) == "nonpositive"
+            @test load(M.inf_union, 3) === 3
+            @test load(M.inf_union, -1) == "nonpositive"
             @test M.EXEC_COUNT[] == 2
 
             # Hits
@@ -152,6 +157,7 @@ try
             @test M.EXEC_COUNT[] == 1
             # Cached nothing is a hit (does not recompute)
             @test @inferred(M.inf_nothing(1)) === nothing
+            @test @inferred(load(M.inf_nothing, 1)) === nothing
             @test M.EXEC_COUNT[] == 1
             @test @inferred(refresh(M.inf_nothing, 1)) === nothing
             @test M.EXEC_COUNT[] == 2

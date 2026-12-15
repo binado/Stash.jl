@@ -11,6 +11,7 @@ using Test
             [
                 :Stash,
                 Symbol("@stash"),
+                :load,
                 :refresh,
                 :exists,
                 :cachepath,
@@ -34,6 +35,11 @@ using Test
     @testset "Exceptions" begin
         @test Stash.StashError <: Exception
         @test isabstracttype(Stash.StashError)
+
+        @test Stash.CacheMissError <: Stash.StashError
+        @test fieldnames(Stash.CacheMissError) == (:path,)
+        @test fieldtypes(Stash.CacheMissError) == (String,)
+        @test occursin("/tmp/entry.jld2", sprint(showerror, Stash.CacheMissError("/tmp/entry.jld2")))
 
         @test Stash.ValueTypeError <: Stash.StashError
         @test fieldnames(Stash.ValueTypeError) == (:path, :message)
