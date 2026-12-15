@@ -48,8 +48,56 @@ function _bind_call(f::Function, args...; kwargs...)
     return binder(args...; kwargs...)::BoundCall
 end
 
-function _stash_call(f, impl, signature::String, retained::Tuple, args::Tuple)
-    return impl(args...)
+struct _CacheMiss end
+
+@inline function _infer_return_type(f::F, ::Type{A}) where {F, A <: Tuple}
+    return Core.Compiler.return_type(f, A)
+end
+
+function _is_enoent(err)
+    if err isa SystemError
+        return err.errnum == Base.Libc.ENOENT
+    elseif err isa Base.IOError
+        return err.code == Base.UV_ENOENT
+    end
+    return false
+end
+
+function _try_read_entry(
+        cfg::CacheConfig,
+        path::String,
+        digest::String,
+        expected_type::Type,
+    )
+    check_entry_target(cfg, digest) || return _CacheMiss()
+    try
+        return read_snapshot(path, digest, expected_type)
+    catch err
+        _is_enoent(err) && return _CacheMiss()
+        rethrow()
+    end
+end
+
+@inline _retained_pairs(retained::Tuple) = map(kv -> kv[1] => kv[2], retained)
+
+function _stash_call(
+        f::F,
+        impl::Impl,
+        signature::String,
+        retained::R,
+        args::A,
+    ) where {F, Impl, R <: Tuple, A <: Tuple}
+    cfg = resolve_cache_config(f)
+    digest = call_digest(cfg, signature, _retained_pairs(retained))
+    path = entry_path(cfg, digest)
+    T = _infer_return_type(impl, A)
+    hit = _try_read_entry(cfg, path, digest, T)
+    if hit isa _CacheMiss
+        result = impl(args...)
+        publish_atomic(tmp -> write_snapshot(tmp, digest, result), path)
+        return result
+    end
+    return hit::T
 end
 
 function _default_namespace(mod::Module, name_sym::Symbol, f)
