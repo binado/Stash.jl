@@ -23,6 +23,7 @@ end
 x = [1.0, 2.0]
 simulate(x)                         # compute and publish on a miss
 simulate(x; workers = 8, seed = 42) # hit: same entry (`:workers` is ignored)
+load(simulate, x; seed = 42)        # read the cached result or throw Stash.CacheMissError
 refresh(simulate, x)                # recompute and atomically replace on success
 exists(simulate, x)                 # Bool, presence only (does not read contents)
 cachepath(simulate, x)              # String, no filesystem access by Stash
@@ -30,6 +31,19 @@ invalidate!(simulate, x)            # Bool, true if removed
 cache_info(simulate)                # Stash.CacheInfo(entries, size_bytes)
 clear!(simulate)                    # remove all entries for the current version
 ```
+
+## Read a result without computing it
+
+Use `load(simulate, x; seed = 42)` in a notebook that consumes results from
+another session. Both sessions must use the same cache directory, namespace,
+version, method signature and retained arguments. In Pluto, choose an explicit
+namespace and an absolute directory shared by both notebooks.
+
+Like a normal call, `load` evaluates argument defaults and validates the stored
+result. It never runs the cached body or writes a new entry. A missing entry
+raises `Stash.CacheMissError`. A cached `nothing` is a successful read.
+Corruption and restoration errors propagate, so catch only `Stash.CacheMissError`
+when handling an absent result.
 
 ## Multiple cached methods (declaration form)
 
@@ -50,7 +64,7 @@ clear!(fit)                         # clears both cached methods in version "2"
 ```
 
 Uncached overloads dispatch normally without caching, and calling a cache
-operation (`refresh`, `exists`, `cachepath`, `invalidate!`) on an uncached
+operation (`load`, `refresh`, `exists`, `cachepath`, `invalidate!`) on an uncached
 method raises `ArgumentError`.
 
 ## Configuration options
@@ -108,6 +122,7 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
 
 All Stash-specific errors subtype `Stash.StashError`:
 
+- `Stash.CacheMissError`: `load` found no entry. Its `path` field identifies the expected file.
 - `Stash.ValueTypeError`: unsupported argument, `Stash.cachekey` cycle/projection,
   or forbidden top-level return value (`Function`, `Ptr`, `IO`, `Task`, `Module`).
 - `Stash.StorageFormatError`: unsafe path (e.g. symlink), malformed/truncated

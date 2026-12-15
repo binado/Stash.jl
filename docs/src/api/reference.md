@@ -15,6 +15,7 @@ Stash
 ```@docs
 @stash
 refresh
+load
 exists
 cachepath
 invalidate!
@@ -33,6 +34,7 @@ Stash.CacheInfo
 
 ```@docs
 Stash.StashError
+Stash.CacheMissError
 Stash.ValueTypeError
 Stash.StorageFormatError
 Stash.DigestMismatchError
