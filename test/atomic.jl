@@ -39,6 +39,21 @@
         end
     end
 
+    if !Sys.iswindows()
+        @testset "Published entries honor the umask, not mkstemp's 0600" begin
+            mktempdir() do root
+                dest = joinpath(root, "entry.jld2")
+                old = ccall(:umask, Cuint, (Cuint,), 0o022)
+                try
+                    Stash.publish_atomic(tmp -> write(tmp, "x"), dest)
+                finally
+                    ccall(:umask, Cuint, (Cuint,), old)
+                end
+                @test filemode(dest) & 0o777 == 0o644
+            end
+        end
+    end
+
     @testset "Failed writes preserve previous entry and clean up" begin
         mktempdir() do root
             dest = joinpath(root, "v1", "entry.jld2")

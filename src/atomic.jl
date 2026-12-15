@@ -1,3 +1,24 @@
+using Random: randstring
+
+# Create an empty, uniquely named staging file in `dir` with `O_EXCL`. Not
+# `mktemp`: `mkstemp` creates files with mode 0600, and the published entry
+# would then be unreadable to other users of a shared cache. Mode 0644 here is
+# reduced by the process umask, matching ordinary file creation.
+function create_temp_file(dir::AbstractString)
+    flags = Base.Filesystem.JL_O_WRONLY | Base.Filesystem.JL_O_CREAT | Base.Filesystem.JL_O_EXCL
+    while true
+        path = joinpath(dir, ".tmp-" * randstring(16))
+        try
+            close(Base.Filesystem.open(path, flags, 0o644))
+            return path
+        catch err
+            err isa Base.IOError && err.code == Base.UV_EEXIST && continue
+            rethrow()
+        end
+    end
+    return
+end
+
 # Rename `oldpath` to `newpath`, atomically replacing an existing file. This
 # calls `jl_fs_rename` (a single `rename(2)`/`MoveFileEx` call) directly because
 # `mv(src, dst; force = true)` removes the destination first and so is not an
@@ -19,9 +40,7 @@ function publish_atomic(f, dest::AbstractString)
     dir = dirname(dest_path)
     target_dir = isempty(dir) ? "." : dir
     mkpath(target_dir)
-    # `mktemp` creates the file exclusively (`mkstemp`) inside `target_dir`.
-    tmp_path, tmp_io = mktemp(target_dir; cleanup = false)
-    close(tmp_io)
+    tmp_path = create_temp_file(target_dir)
     published = false
     try
         result = f(tmp_path)
