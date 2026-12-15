@@ -10,3 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Package scaffold.
+
+### Fixed
+
+- Preserve Julia dispatch for cache operations, including calls with defaults
+  and keywords and methods defined in precompiled packages.
+- Keep a failed restoration from triggering recomputation when a hook opens a
+  missing file. Check the presence and types of diagnostic version strings.
+- Distinguish element types in mixed numeric vectors and length-frame composite
+  keys. Calls with complex numbers, collections or custom projections will
+  compute new entries on first use. Existing files remain on disk.

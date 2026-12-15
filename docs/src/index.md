@@ -62,15 +62,18 @@ method raises `ArgumentError`.
 | `version` | `"1"` | Generic function | Manual cache version |
 | `ignore` | `()` | Method | Tuple of parameter names excluded from keys |
 
-`namespace` and `version` must be nonempty strings without `.`, `..`, `/` , `\`,
-or NUL bytes.
+Use nonempty strings for `namespace` and `version`. Dotted names such as
+`analysis.fit` are valid. The exact names `.` and `..` are reserved, and neither
+option may contain `/`, `\` or a NUL byte.
 
 ## Custom key projections (`Stash.cachekey`)
 
 Built-in types (primitives, strings, symbols, tuples, named tuples, vectors,
 `Dict{String,V}`, and dense `Array{T,N}` of supported `isbits` elements) are
-hashed directly with length-framed SHA-256. User-defined structs are not hashed
-implicitly; opt in by defining `Stash.cachekey` to return a supported value:
+hashed directly with length-framed SHA-256. Stash sorts dictionary keys before
+hashing, so use dictionaries only when iteration order cannot affect the result.
+
+For a user-defined struct, define `Stash.cachekey` to return a supported value.
 
 ```julia
 struct Grid
@@ -92,6 +95,9 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
 - **Failure preservation:** Entries are published atomically via a temporary
   file and rename. A failed `refresh` or failed read never overwrites or deletes
   an existing good entry, and a broken entry never silently recomputes.
+- **Restoration:** Load the packages defining your result types before reading
+  entries. If a restoration hook fails, Stash propagates the error, even when
+  the hook tried to open a missing file.
 - **Trusted cache roots:** Checksums detect accidental corruption and provide no
   cryptographic authentication. Always use a trusted cache root.
 - **Pluto notebooks:** Pluto assigns ephemeral module names to notebook cells.

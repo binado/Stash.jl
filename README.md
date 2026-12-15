@@ -74,7 +74,11 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
   the code, dependencies, external data, `Stash.cachekey` projections, or stored
   result types change.
 - **`ignore`** (default `()`): per-method tuple of parameter names excluded from
-  the cache key.
+  the cache key. Ignore a parameter only if it cannot affect the result.
+
+Stash sorts `Dict{String,V}` keys before hashing. Only use these dictionaries
+when the result is independent of iteration order. Functions, random number
+generators and array views are unsupported as cache keys.
 
 Entries are stored at `<directory>/<namespace>/<version>/<sha256>.jld2` with a
 32-byte SHA-256 trailer and published atomically. A failed `refresh` preserves
@@ -82,6 +86,9 @@ any existing good entry, and a corrupted entry raises `Stash.StashError`
 (`Stash.ValueTypeError`, `Stash.StorageFormatError`, or
 `Stash.DigestMismatchError`) rather than silently recomputing. Checksums detect
 accidental corruption only; always use a trusted cache root.
+
+Only a missing entry triggers automatic computation. Errors raised by
+restoration hooks propagate to the caller, including missing-file errors.
 
 ## License
 
