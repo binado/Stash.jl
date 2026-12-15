@@ -158,13 +158,13 @@ end
         Core.eval(mod, :(@stash sigfn(x::T) where {T <: AbstractFloat} = x))
         Core.eval(mod, :(@stash sigfn(::Symbol, y) = y))
 
-        b_any = Stash._bind_call(mod.sigfn, :a)
-        b_int_default = Stash._bind_call(mod.sigfn, 1)
-        b_int_explicit = Stash._bind_call(mod.sigfn, 1, 2)
-        b_vararg = Stash._bind_call(mod.sigfn, "hi", 1, 2)
-        b_where_int = Stash._bind_call(mod.sigfn, Int8(3))
-        b_where_flt = Stash._bind_call(mod.sigfn, Float32(3))
-        b_anon = Stash._bind_call(mod.sigfn, :sym, 10)
+        b_any = Stash.bind_call(mod.sigfn, :a)
+        b_int_default = Stash.bind_call(mod.sigfn, 1)
+        b_int_explicit = Stash.bind_call(mod.sigfn, 1, 2)
+        b_vararg = Stash.bind_call(mod.sigfn, "hi", 1, 2)
+        b_where_int = Stash.bind_call(mod.sigfn, Int8(3))
+        b_where_flt = Stash.bind_call(mod.sigfn, Float32(3))
+        b_anon = Stash.bind_call(mod.sigfn, :sym, 10)
 
         @test b_any.signature == "(Any)"
         @test b_int_default.signature == "(Int, Any)"
@@ -199,26 +199,26 @@ end
         @test mod.sim(10) == (10, 1, 42, 4)
         @test mod.default_hits[] == 1
 
-        b1 = Stash._bind_call(mod.sim, 10)
+        b1 = Stash.bind_call(mod.sim, 10)
         @test mod.default_hits[] == 2
         @test b1.retained == ((:x, 10), (:y, 2), (:seed, 42))
         @test b1.args == (10, 2, 42, 4)
 
         # Keyword order normalizes to declaration order
         Core.eval(mod, :(@stash kwfn(x; a = 1, b = 2) = (x, a, b)))
-        bk1 = Stash._bind_call(mod.kwfn, 5)
-        bk2 = Stash._bind_call(mod.kwfn, 5; b = 2, a = 1)
+        bk1 = Stash.bind_call(mod.kwfn, 5)
+        bk2 = Stash.bind_call(mod.kwfn, 5; b = 2, a = 1)
         @test bk1.retained == ((:x, 5), (:a, 1), (:b, 2))
         @test bk1.retained == bk2.retained
 
         # Required keywords and Julia call errors
         Core.eval(mod, :(@stash reqkw(x; a::Int) = x + a))
         @test_throws UndefKeywordError mod.reqkw(1)
-        @test_throws UndefKeywordError Stash._bind_call(mod.reqkw, 1)
+        @test_throws UndefKeywordError Stash.bind_call(mod.reqkw, 1)
         @test_throws TypeError mod.reqkw(1; a = "bad")
-        @test_throws TypeError Stash._bind_call(mod.reqkw, 1; a = "bad")
-        @test_throws MethodError Stash._bind_call(mod.reqkw, 1; a = 2, extra = 3)
-        @test_throws MethodError Stash._bind_call(mod.reqkw, 1, 2)
+        @test_throws TypeError Stash.bind_call(mod.reqkw, 1; a = "bad")
+        @test_throws MethodError Stash.bind_call(mod.reqkw, 1; a = 2, extra = 3)
+        @test_throws MethodError Stash.bind_call(mod.reqkw, 1, 2)
 
         # Variadic bundles: args... as Tuple, kwargs... as ordered NamedTuple in key and Pairs in body
         Core.eval(
@@ -233,9 +233,9 @@ end
             end,
         )
 
-        bv_empty = Stash._bind_call(mod.varfn, 1)
-        bv_pop1 = Stash._bind_call(mod.varfn, 1, 2, 3; a = 10, b = 20)
-        bv_pop2 = Stash._bind_call(mod.varfn, 1, 2, 3; b = 20, a = 10)
+        bv_empty = Stash.bind_call(mod.varfn, 1)
+        bv_pop1 = Stash.bind_call(mod.varfn, 1, 2, 3; a = 10, b = 20)
+        bv_pop2 = Stash.bind_call(mod.varfn, 1, 2, 3; b = 20, a = 10)
         @test bv_empty.retained == ((:x, 1), (:args, ()), (:k, 1), (:kwargs, NamedTuple()))
         @test bv_pop1.retained == ((:x, 1), (:args, (2, 3)), (:k, 1), (:kwargs, (a = 10, b = 20)))
         @test bv_pop1.retained != bv_pop2.retained
@@ -244,8 +244,8 @@ end
         @test res_var[4] isa Base.Pairs
         @test collect(pairs(res_var[4])) == [:b => 20, :a => 10]
 
-        bi1 = Stash._bind_call(mod.varign, 1, 2, 3; a = 10, b = 20)
-        bi2 = Stash._bind_call(mod.varign, 1; c = 30)
+        bi1 = Stash.bind_call(mod.varign, 1, 2, 3; a = 10, b = 20)
+        bi2 = Stash.bind_call(mod.varign, 1; c = 30)
         @test bi1.retained == ((:x, 1), (:k, 1))
         @test bi1.retained == bi2.retained
         @test bi1.args[2] == (2, 3)
@@ -277,16 +277,16 @@ end
         @test mod.poly(3.0, 4) === (:broad, 3.0, 4)
 
         # Uncached winner must raise ArgumentError and never fall back to broader cached method
-        @test_throws ArgumentError Stash._bind_call(mod.poly, 3)
-        @test_throws ArgumentError Stash._bind_call(mod.poly, 3.5)
+        @test_throws ArgumentError Stash.bind_call(mod.poly, 3)
+        @test_throws ArgumentError Stash.bind_call(mod.poly, 3.5)
 
         # Broad cached optional-argument forwarder still binds when it is the winner
-        b_broad = Stash._bind_call(mod.poly, "hi")
+        b_broad = Stash.bind_call(mod.poly, "hi")
         @test b_broad.retained == ((:x, "hi"), (:y, 1))
         @test b_broad.signature == "(Any, Int)"
 
         # More-specific cached method wins over broader cached method
-        b_spec = Stash._bind_call(mod.poly, 3, 4)
+        b_spec = Stash.bind_call(mod.poly, 3, 4)
         @test b_spec.retained == ((:x, 3), (:y, 4))
         @test b_spec.signature == "(Int, Int)"
     end

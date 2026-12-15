@@ -259,11 +259,11 @@ try
             p = cachepath(M.f_race, 10)
             digest = splitext(basename(p))[1]
 
-            # Absent entry -> _CacheMiss()
-            @test Stash._try_read_entry(cfg, p, digest, Int) isa Stash._CacheMiss
-            @test Stash._is_enoent(SystemError("open", Base.Libc.ENOENT))
-            @test !Stash._is_enoent(SystemError("open", Base.Libc.EACCES))
-            @test !Stash._is_enoent(ArgumentError("other"))
+            # Absent entry -> CacheMiss()
+            @test Stash.try_read_entry(cfg, p, digest, Int) isa Stash.CacheMiss
+            @test Stash.is_enoent(SystemError("open", Base.Libc.ENOENT))
+            @test !Stash.is_enoent(SystemError("open", Base.Libc.EACCES))
+            @test !Stash.is_enoent(ArgumentError("other"))
 
             # Concurrent invalidation while reading never throws ENOENT
             M.f_race(10)
