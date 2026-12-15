@@ -186,7 +186,10 @@ function _mock_cached_fn end
             staged_io = mktemp(v1_dir; cleanup = false)
             staged_file = staged_io[1]
             close(staged_io[2])
-            write(staged_file, "staged by publish_atomic")
+            write(staged_file, "mktemp-style neighbor")
+            # 69 bytes like an entry, but byte 64 falls inside a multibyte character.
+            multibyte = joinpath(v1_dir, "\u00e9"^32 * ".jld2")
+            write(multibyte, "multibyte")
             tmp_suffix = joinpath(v1_dir, "$(DIGEST_A).jld2.tmp")
             write(tmp_suffix, "temp suffix")
 
@@ -227,6 +230,7 @@ function _mock_cached_fn end
             @test isfile(upper_jld2)
             @test isfile(tmp_file)
             @test isfile(staged_file)
+            @test isfile(multibyte)
             @test isfile(tmp_suffix)
             @test islink(sym_neighbor)
             @test isfile(sym_target)

@@ -129,19 +129,23 @@ function resolve_cache_config(f)
     return validate_config(cfg)
 end
 
-function is_hex_digest(s::AbstractString)
-    ncodeunits(s) == 64 || return false
-    for b in codeunits(s)
+# Check raw bytes so that names with multibyte characters are rejected rather
+# than raising `StringIndexError` at a non-character boundary.
+function is_hex_digest(bytes::AbstractVector{UInt8})
+    length(bytes) == 64 || return false
+    for b in bytes
         (('0' % UInt8 <= b <= '9' % UInt8) || ('a' % UInt8 <= b <= 'f' % UInt8)) ||
             return false
     end
     return true
 end
 
+is_hex_digest(s::AbstractString) = is_hex_digest(codeunits(s))
+
 function is_entry_filename(name::AbstractString)
     ncodeunits(name) == 69 || return false
     endswith(name, ".jld2") || return false
-    return is_hex_digest(SubString(name, 1, 64))
+    return is_hex_digest(view(codeunits(name), 1:64))
 end
 
 # Resolve paths against `pwd()` at operation time with no filesystem I/O.
