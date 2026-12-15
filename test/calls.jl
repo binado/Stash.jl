@@ -241,14 +241,16 @@ try
 
             @test M.sim(x, 10; seed = 100) == 116
             @test load(M.sim, x; workers = 8) == 116
+            @test M.KW_DEFAULTS[] == 2
             @test (@load_only M.sim(x, 10)) == 116
+            @test M.KW_DEFAULTS[] == 3
             @test (@load_only M.sim(x, 10; seed = 100)) == 116
             let load = nothing, args = (x, 10), kwargs = (seed = 100,), calls = Ref(0)
                 @test (@load_only (calls[] += 1; M.sim)(args...; kwargs...)) == 116
                 @test calls[] == 1
             end
             @test M.POS_DEFAULTS[] == 2
-            @test M.KW_DEFAULTS[] == 2
+            @test M.KW_DEFAULTS[] == 3
             @test M.EXECS[] == 1
         end
 
