@@ -18,5 +18,6 @@ include("errors.jl")
 include("entries.jl")
 include("digest.jl")
 include("macro.jl")
+include("atomic.jl")
 
 end
