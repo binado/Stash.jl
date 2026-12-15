@@ -82,4 +82,6 @@ using Test
         @test_throws ArgumentError Stash.validate_config(".stash", "ns", "..")
         @test_throws ArgumentError Stash.validate_config(".stash", "ns", "1/2")
     end
+
+    include("golden_digests.jl")
 end
