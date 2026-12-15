@@ -7,6 +7,17 @@ using Test
     @test isdefined(Stash, :Stash)
 
     @testset "Exports and qualified symbols" begin
+        public_names = Set(
+            [
+                :cachekey,
+                :CacheInfo,
+                :StashError,
+                :CacheMissError,
+                :ValueTypeError,
+                :StorageFormatError,
+                :DigestMismatchError,
+            ]
+        )
         expected_exports = Set(
             [
                 :Stash,
@@ -21,16 +32,19 @@ using Test
                 :clear!,
             ]
         )
-        @test Set(names(Stash)) == expected_exports
+        @test Set(names(Stash)) ==
+            union(expected_exports, public_names)
+        @test Set(filter(n -> Base.isexported(Stash, n), names(Stash))) == expected_exports
+        @test all(n -> Base.ispublic(Stash, n), public_names)
 
         @test isdefined(Stash, :CacheInfo)
         @test fieldnames(Stash.CacheInfo) == (:entries, :size_bytes)
         @test fieldtypes(Stash.CacheInfo) == (Int, Int64)
 
         @test isdefined(Stash, :cachekey)
-        @test !(:CacheInfo in names(Stash))
-        @test !(:cachekey in names(Stash))
-        @test !(:StashError in names(Stash))
+        @test !Base.isexported(Stash, :CacheInfo)
+        @test !Base.isexported(Stash, :cachekey)
+        @test !Base.isexported(Stash, :StashError)
     end
 
     @testset "Exceptions" begin
