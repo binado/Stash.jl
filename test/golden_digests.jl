@@ -180,3 +180,52 @@ using Test
         @test err_complex.path == "z.re"
     end
 end
+
+module GoldenFixtures
+    using Stash
+
+    struct Grid
+        lo::Float64
+        hi::Float64
+        n::Int64
+    end
+
+    Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
+end
+
+@testset "Collection and projection golden vectors" begin
+    d_tuple = Stash.call_digest(
+        "MyMod.col",
+        "1",
+        "h(t, nt)",
+        (t = (1, "two", :three), nt = (a = 1.5, b = (true, nothing))),
+    )
+    @test d_tuple == "0821a2b00064080ac4172a494a84bd886188e1a2d4240f4e50fa0a6b5d21350a"
+
+    d_vec_dict = Stash.call_digest(
+        "MyMod.col",
+        "1",
+        "h(v, d)",
+        (v = ["alpha", "beta"], d = Dict("b" => 2, "a" => 1)),
+    )
+    @test d_vec_dict == "b9d9755c384080d62a12485fed88532b11e6e94f33c412d5a36bbe5214e93d59"
+
+    d_dense = Stash.call_digest(
+        "MyMod.col",
+        "1",
+        "h(m, z)",
+        (
+            m = Float64[1.0 3.0; 2.0 -0.0],
+            z = Complex{Float64}[Complex(NaN, 1.0), Complex(2.0, -0.0)],
+        ),
+    )
+    @test d_dense == "2402be3980d4306fc02c37699ea42024d9edff698a0731b493cf7dce31899abc"
+
+    d_proj = Stash.call_digest(
+        "MyMod.col",
+        "1",
+        "h(g)",
+        (g = GoldenFixtures.Grid(0.0, 1.0, 10),),
+    )
+    @test d_proj == "62cc64b503aff04454b8aa5deade3a8d5b46ca2019d6789035f5008d9957cbb0"
+end
