@@ -1,4 +1,4 @@
-using JLD2
+import JLD2
 using SHA
 using Stash
 using Test

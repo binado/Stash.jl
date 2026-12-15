@@ -2,9 +2,21 @@
     StashError <: Exception
 
 Abstract supertype for errors raised by `Stash` when encoding cache keys,
-validating stored entries, or verifying entry integrity.
+looking up entries, or validating stored entries.
 """
 abstract type StashError <: Exception end
+
+"""
+    CacheMissError <: StashError
+
+Raised by [`Stash.load`](@ref) when the requested cache entry is absent.
+
+Fields:
+- `path::String`: filesystem path of the expected entry.
+"""
+struct CacheMissError <: StashError
+    path::String
+end
 
 """
     ValueTypeError <: StashError
@@ -54,6 +66,11 @@ struct DigestMismatchError <: StashError
     path::String
     expected::String
     actual::String
+end
+
+function Base.showerror(io::IO, err::CacheMissError)
+    print(io, "CacheMissError: no cache entry at ", err.path)
+    return nothing
 end
 
 function Base.showerror(io::IO, err::ValueTypeError)

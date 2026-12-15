@@ -18,6 +18,7 @@ end
         Core.eval(mod, :(using Stash))
 
         @test _macro_arg_error(mod, :(@stash)) isa ArgumentError
+        @test _macro_arg_error(mod, :(@from_cache x)) isa ArgumentError
         @test _macro_arg_error(mod, :(@stash foo = "bar" f(x) = x)) isa ArgumentError
         @test _macro_arg_error(mod, :(@stash version = "1" version = "2" f(x) = x)) isa ArgumentError
         @test _macro_arg_error(mod, :(@stash "bad" f(x) = x)) isa ArgumentError

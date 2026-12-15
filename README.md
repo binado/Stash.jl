@@ -24,6 +24,8 @@ end
 x = [1.0, 2.0]
 simulate(x)                         # load from disk, or compute and store
 simulate(x; workers = 8, seed = 42) # hit: same entry (`:workers` is ignored)
+load(simulate, x; seed = 42)        # read the cached result or throw Stash.CacheMissError
+@from_cache simulate(x; seed = 42)   # same read using ordinary call syntax
 refresh(simulate, x)                # recompute and atomically replace on success
 exists(simulate, x)                 # Bool, presence only
 cachepath(simulate, x)              # entry path without touching disk
@@ -31,6 +33,12 @@ invalidate!(simulate, x)            # delete this entry; returns Bool
 cache_info(simulate)                # Stash.CacheInfo(entries, size_bytes)
 clear!(simulate)                    # delete all entries for the current version
 ```
+
+Use `load` when a notebook should only consume previously computed results.
+It validates the entry and returns its value, including a cached `nothing`.
+If the entry is missing, it throws `Stash.CacheMissError` without running the
+function body or writing to the cache. If another package also exports
+`load`, use `Stash.load(simulate, x)`.
 
 ### Multiple cached methods (declaration form)
 
