@@ -1,0 +1,12 @@
+[deps]
+Documenter = "e30172f5-a6a5-5a46-863b-614d45cd2de4"
+DocumenterVitepress = "4710194d-e776-4893-9690-8d956a29c365"
+Stash = "69cc3d5a-d94f-4176-a504-836cb46419f8"
+
+[sources]
+Stash = {path = ".."}
+
+[compat]
+Documenter = "1.11"
+DocumenterVitepress = "0.3"
+julia = "1.11"
