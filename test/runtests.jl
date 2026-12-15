@@ -89,4 +89,6 @@ using Test
     include("storage.jl")
     include("digest.jl")
     include("management.jl")
+    include("calls.jl")
+    include("inference.jl")
 end
