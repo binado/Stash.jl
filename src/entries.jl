@@ -55,3 +55,124 @@ function cachepath end
 function invalidate! end
 function cache_info end
 function clear! end
+
+function resolve_cache_config(f)
+    hasmethod(cache_config, Tuple{typeof(f)}) ||
+        throw(ArgumentError("$(f) is not a @stash-cached function"))
+    return validate_config(cache_config(f))
+end
+
+function is_hex_digest(s::AbstractString)
+    ncodeunits(s) == 64 || return false
+    for b in codeunits(s)
+        (('0' % UInt8 <= b <= '9' % UInt8) || ('a' % UInt8 <= b <= 'f' % UInt8)) ||
+            return false
+    end
+    return true
+end
+
+function is_entry_filename(name::AbstractString)
+    ncodeunits(name) == 69 || return false
+    endswith(name, ".jld2") || return false
+    for i in 1:64
+        b = codeunit(name, i)
+        (('0' % UInt8 <= b <= '9' % UInt8) || ('a' % UInt8 <= b <= 'f' % UInt8)) ||
+            return false
+    end
+    return true
+end
+
+# Resolve paths against `pwd()` at operation time with no filesystem I/O.
+cache_root(cfg::CacheConfig) = abspath(cfg.directory)
+namespace_dir(cfg::CacheConfig) = joinpath(cache_root(cfg), cfg.namespace)
+version_dir(cfg::CacheConfig) = joinpath(namespace_dir(cfg), cfg.version)
+
+function entry_path(cfg::CacheConfig, digest::AbstractString)
+    cfg = validate_config(cfg)
+    is_hex_digest(digest) ||
+        throw(ArgumentError("digest must be 64 lowercase hexadecimal characters"))
+    return joinpath(version_dir(cfg), string(digest, ".jld2"))
+end
+
+function cachepath(cfg::CacheConfig, digest::AbstractString)
+    return entry_path(cfg, digest)
+end
+
+# Check that a namespace or version directory is absent or a safe real directory.
+function check_dir_target(path::String, label::String)
+    st = lstat(path)
+    st.mode == 0 && return false
+    Base.Filesystem.islink(st) &&
+        throw(StorageFormatError(path, "$label directory must not be a symlink"))
+    Base.Filesystem.isdir(st) ||
+        throw(StorageFormatError(path, "$label directory path is not a directory"))
+    return true
+end
+
+# Check that the namespace/version directories and entry path are safe.
+# Returns `true` if the entry exists as a regular file, `false` if absent.
+function check_entry_target(cfg::CacheConfig, digest::AbstractString)
+    path = entry_path(cfg, digest)
+    check_dir_target(namespace_dir(cfg), "namespace") || return false
+    check_dir_target(version_dir(cfg), "version") || return false
+    st = lstat(path)
+    st.mode == 0 && return false
+    Base.Filesystem.islink(st) &&
+        throw(StorageFormatError(path, "cache entry must not be a symlink"))
+    Base.Filesystem.isfile(st) ||
+        throw(StorageFormatError(path, "cache entry path is not a regular file"))
+    return true
+end
+
+function exists(cfg::CacheConfig, digest::AbstractString)
+    return check_entry_target(cfg, digest)
+end
+
+function invalidate!(cfg::CacheConfig, digest::AbstractString)
+    check_entry_target(cfg, digest) || return false
+    rm(entry_path(cfg, digest))
+    return true
+end
+
+function safe_version_dir(cfg::CacheConfig)
+    cfg = validate_config(cfg)
+    check_dir_target(namespace_dir(cfg), "namespace") || return nothing
+    ver_dir = version_dir(cfg)
+    check_dir_target(ver_dir, "version") || return nothing
+    return ver_dir
+end
+
+function foreach_entry(fn, cfg::CacheConfig)
+    ver_dir = safe_version_dir(cfg)
+    ver_dir === nothing && return nothing
+    for name in readdir(ver_dir)
+        is_entry_filename(name) || continue
+        p = joinpath(ver_dir, name)
+        st = lstat(p)
+        st.mode == 0 && continue
+        Base.Filesystem.islink(st) && continue
+        Base.Filesystem.isfile(st) || continue
+        fn(p, st)
+    end
+    return nothing
+end
+
+function cache_info(cfg::CacheConfig)
+    entries = 0
+    size_bytes = Int64(0)
+    foreach_entry(cfg) do _, st
+        entries += 1
+        size_bytes += Int64(st.size)
+    end
+    return CacheInfo(entries, size_bytes)
+end
+
+function clear!(cfg::CacheConfig)
+    foreach_entry(cfg) do p, _
+        rm(p)
+    end
+    return nothing
+end
+
+cache_info(f) = cache_info(resolve_cache_config(f))
+clear!(f) = clear!(resolve_cache_config(f))
