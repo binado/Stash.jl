@@ -388,7 +388,7 @@ try
             @test M.flex(5) == 6 # still hits previous good entry
             # No leftover temp files in version directory
             ver_dir = dirname(pf)
-            @test all(name -> !Stash.is_temp_file(name), readdir(ver_dir))
+            @test readdir(ver_dir) == [basename(pf)]
 
             # 7. Symlink or directory at entry path -> StorageFormatError on call and refresh
             @test M.compute(3) == 103

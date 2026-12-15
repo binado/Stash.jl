@@ -1,31 +1,8 @@
-using Random: randstring
-
-# Returns true for temporary staging filenames created by `publish_atomic`.
-is_temp_file(name::AbstractString) = startswith(name, ".tmp-")
-
-function create_temp_file(dir::AbstractString)
-    while true
-        path = joinpath(dir, ".tmp-" * randstring(16))
-        try
-            io = Base.Filesystem.open(
-                path,
-                Base.Filesystem.JL_O_WRONLY |
-                    Base.Filesystem.JL_O_CREAT |
-                    Base.Filesystem.JL_O_EXCL,
-                0o644,
-            )
-            close(io)
-            return path
-        catch err
-            if err isa Base.IOError && err.code == Base.UV_EEXIST
-                continue
-            end
-            rethrow()
-        end
-    end
-    return
-end
-
+# Rename `oldpath` to `newpath`, atomically replacing an existing file. This
+# calls `jl_fs_rename` (a single `rename(2)`/`MoveFileEx` call) directly because
+# `mv(src, dst; force = true)` removes the destination first and so is not an
+# atomic replace. `Base.Filesystem.rename` wraps the same call but is not public
+# API, so the ccall is kept for stability across the supported Julia versions.
 function rename_atomic(oldpath::AbstractString, newpath::AbstractString)
     err = ccall(:jl_fs_rename, Int32, (Cstring, Cstring), oldpath, newpath)
     if err < 0
@@ -42,7 +19,9 @@ function publish_atomic(f, dest::AbstractString)
     dir = dirname(dest_path)
     target_dir = isempty(dir) ? "." : dir
     mkpath(target_dir)
-    tmp_path = create_temp_file(target_dir)
+    # `mktemp` creates the file exclusively (`mkstemp`) inside `target_dir`.
+    tmp_path, tmp_io = mktemp(target_dir; cleanup = false)
+    close(tmp_io)
     published = false
     try
         result = f(tmp_path)

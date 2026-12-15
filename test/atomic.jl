@@ -1,8 +1,12 @@
 @testset "Atomic publish" begin
-    @testset "is_temp_file" begin
-        @test Stash.is_temp_file(".tmp-abcdef0123456789")
-        @test !Stash.is_temp_file("0"^64 * ".jld2")
-        @test !Stash.is_temp_file("entry.jld2")
+    @testset "Staged names are never entry filenames" begin
+        mktempdir() do root
+            dest = joinpath(root, "entry.jld2")
+            Stash.publish_atomic(dest) do tmp
+                @test !Stash.is_entry_filename(basename(tmp))
+                return nothing
+            end
+        end
     end
 
     @testset "Create parent directories and publish" begin
@@ -13,7 +17,7 @@
             ret = Stash.publish_atomic(dest) do tmp
                 push!(staged_paths, tmp)
                 @test dirname(tmp) == dirname(dest)
-                @test Stash.is_temp_file(basename(tmp))
+                @test isfile(tmp)
                 @test !ispath(dest)
                 write(tmp, "payload-v1")
                 return :ok
