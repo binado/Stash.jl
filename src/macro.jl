@@ -254,12 +254,10 @@ function is_vararg_type(tex)
     return false
 end
 
-"""
-One parsed parameter of a `@stash` method definition.
-
-`name` is `nothing` for anonymous parameters (`::T`); `var` is the symbol used in
-generated code (a gensym for anonymous parameters).
-"""
+# One parsed parameter of a `@stash` method definition. `name` is `nothing` for
+# anonymous parameters (`::T`); `var` is the symbol used in generated code (a
+# gensym for anonymous parameters). A comment, not a docstring: Documenter
+# requires every docstring to appear in the manual, and this type is internal.
 struct ParamSpec
     name::Union{Symbol, Nothing}
     var::Symbol
