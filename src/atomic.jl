@@ -26,6 +26,14 @@ function create_temp_file(dir::AbstractString)
     return
 end
 
+function rename_atomic(oldpath::AbstractString, newpath::AbstractString)
+    err = ccall(:jl_fs_rename, Int32, (Cstring, Cstring), oldpath, newpath)
+    if err < 0
+        Base.Filesystem.uv_error("rename($(repr(oldpath)), $(repr(newpath)))", err)
+    end
+    return newpath
+end
+
 # Create parent directories, stage the write in a unique temporary file in the
 # destination directory, and publish via a single replacing `rename`.
 # Cleans up the temporary file on any write or rename failure.
@@ -38,7 +46,7 @@ function publish_atomic(f, dest::AbstractString)
     published = false
     try
         result = f(tmp_path)
-        Base.Filesystem.rename(tmp_path, dest_path)
+        rename_atomic(tmp_path, dest_path)
         published = true
         return result
     finally
