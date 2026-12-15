@@ -1,9 +1,21 @@
 name = "Stash"
 uuid = "69cc3d5a-d94f-4176-a504-836cb46419f8"
-authors = ["Bernardo Porto Veronese <36862109+binado@users.noreply.github.com>"]
 version = "0.1.0-DEV"
+authors = ["Bernardo Porto Veronese <36862109+binado@users.noreply.github.com>"]
+
+[deps]
+ExprTools = "e2ba6199-217a-4e67-a87a-7c52f15ade04"
+JLD2 = "033835bb-8acc-5ee8-8aae-3f567f8a3819"
+Mmap = "a63ad114-7e13-5084-954f-fe012c677804"
+Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
+SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 
 [compat]
+ExprTools = "0.1.11"
+JLD2 = "0.6.7"
+Mmap = "1.11.0"
+Random = "1.11.0"
+SHA = "1.0.0"
 julia = "1.11"
 
 [extras]
