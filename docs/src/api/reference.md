@@ -14,7 +14,7 @@ Stash
 
 ```@docs
 @stash
-@load_only
+@from_cache
 refresh
 load
 exists

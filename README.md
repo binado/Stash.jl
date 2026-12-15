@@ -25,7 +25,7 @@ x = [1.0, 2.0]
 simulate(x)                         # load from disk, or compute and store
 simulate(x; workers = 8, seed = 42) # hit: same entry (`:workers` is ignored)
 load(simulate, x; seed = 42)        # read the cached result or throw Stash.CacheMissError
-@load_only simulate(x; seed = 42)   # same read using ordinary call syntax
+@from_cache simulate(x; seed = 42)   # same read using ordinary call syntax
 refresh(simulate, x)                # recompute and atomically replace on success
 exists(simulate, x)                 # Bool, presence only
 cachepath(simulate, x)              # entry path without touching disk

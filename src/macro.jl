@@ -656,18 +656,18 @@ macro stash(args...)
 end
 
 """
-    @load_only f(args...; kwargs...)
+    @from_cache f(args...; kwargs...)
 
 Read a cached result without running the function body. Equivalent to
 [`Stash.load(f, args...; kwargs...)`](@ref Stash.load). A missing entry raises
 [`Stash.CacheMissError`](@ref).
 
 ```julia
-result = @load_only simulate(x; seed = 42)
+result = @from_cache simulate(x; seed = 42)
 ```
 """
-macro load_only(call)
-    Meta.isexpr(call, :call) || throw(ArgumentError("@load_only expects a function call"))
+macro from_cache(call)
+    Meta.isexpr(call, :call) || throw(ArgumentError("@from_cache expects a function call"))
     args = copy(call.args)
     # Julia stores semicolon keywords immediately after the callee.
     if length(args) > 1 && Meta.isexpr(args[2], :parameters)

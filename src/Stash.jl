@@ -3,7 +3,7 @@
 
 Persistent disk memoization for deterministic Julia functions.
 
-Exports `@stash`, `@load_only`, `load`, `refresh`, `exists`, `cachepath`, `invalidate!`,
+Exports `@stash`, `@from_cache`, `load`, `refresh`, `exists`, `cachepath`, `invalidate!`,
 `cache_info`, and `clear!`. Extension hooks and diagnostic types
 (`Stash.cachekey`, `Stash.CacheInfo`, `Stash.StashError`, `Stash.CacheMissError`,
 `Stash.ValueTypeError`, `Stash.StorageFormatError`, and
@@ -14,7 +14,7 @@ module Stash
 using ExprTools
 using SHA
 
-export @stash, @load_only, load, refresh, exists, cachepath, invalidate!, cache_info, clear!
+export @stash, @from_cache, load, refresh, exists, cachepath, invalidate!, cache_info, clear!
 
 include("errors.jl")
 include("entries.jl")
