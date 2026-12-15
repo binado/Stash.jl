@@ -1,3 +1,5 @@
+using Aqua
+using JET
 using Stash
 using Test
 
@@ -91,4 +93,13 @@ using Test
     include("management.jl")
     include("calls.jl")
     include("inference.jl")
+    include("processes.jl")
+
+    @testset "Package hygiene (Aqua)" begin
+        Aqua.test_all(Stash)
+    end
+
+    @testset "Static analysis (JET)" begin
+        JET.test_package(Stash; target_modules = (Stash,))
+    end
 end

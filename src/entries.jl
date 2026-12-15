@@ -1,3 +1,13 @@
+"""
+    CacheInfo
+
+Summary of cached entries in the current version directory of a `@stash`
+function.
+
+Fields:
+- `entries::Int`: number of matching regular `.jld2` entry files.
+- `size_bytes::Int64`: total size in bytes across those entry files.
+"""
 struct CacheInfo
     entries::Int
     size_bytes::Int64
@@ -46,20 +56,71 @@ function validate_config(
 end
 
 # Internal configuration accessor emitted per cached generic function by `@stash`.
-function cache_config end
+cache_config(::Any) = nothing
 
-# Public cache operations (implemented in T06 and T08).
+"""
+    refresh(f, args...; kwargs...)
+
+Recompute the cached method selected by `f(args...; kwargs...)` without reading
+any existing entry, atomically replace the entry on success, and return the
+computed value with the same inferred return type as `f(args...; kwargs...)`.
+
+If computation or serialization fails, any existing good entry is preserved.
+Raises `ArgumentError` if `f` or the selected method is not cached with `@stash`.
+"""
 function refresh end
+
+"""
+    exists(f, args...; kwargs...) -> Bool
+
+Return `true` if a regular cache entry file exists for the call
+`f(args...; kwargs...)`, or `false` if absent. Does not read or validate the
+file contents. Raises `StorageFormatError` if the target path is unsafe (such as
+a symlink or non-regular file).
+"""
 function exists end
+
+"""
+    cachepath(f, args...; kwargs...) -> String
+
+Return the filesystem path of the cache entry for `f(args...; kwargs...)`
+without touching the disk. Raises `ArgumentError` if `f` or the selected method
+is not cached with `@stash`.
+"""
 function cachepath end
+
+"""
+    invalidate!(f, args...; kwargs...) -> Bool
+
+Remove the cache entry for `f(args...; kwargs...)` without reading it. Returns
+`true` if an entry was removed and `false` if it was absent.
+"""
 function invalidate! end
+
+"""
+    cache_info(f) -> Stash.CacheInfo
+
+Count matching regular entry files and sum their byte sizes in the current
+version directory for `@stash`-cached function `f`. Unrelated files, temporary
+files, symlinks, subdirectories, and other versions are ignored. Returns
+`CacheInfo(0, 0)` without creating directories if the directory is missing.
+"""
 function cache_info end
+
+"""
+    clear!(f)
+
+Remove all matching regular entry files in the current version directory for
+`@stash`-cached function `f`, leaving unrelated files, symlinks,
+subdirectories, and other versions intact. Does nothing if the directory is
+missing.
+"""
 function clear! end
 
 function resolve_cache_config(f)
-    hasmethod(cache_config, Tuple{typeof(f)}) ||
-        throw(ArgumentError("$(f) is not a @stash-cached function"))
-    return validate_config(cache_config(f))
+    cfg = cache_config(f)
+    cfg === nothing && throw(ArgumentError("$(f) is not a @stash-cached function"))
+    return validate_config(cfg)
 end
 
 function is_hex_digest(s::AbstractString)

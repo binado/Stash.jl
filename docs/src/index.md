@@ -3,4 +3,108 @@
 Stash persistently memoizes deterministic Julia functions on disk, so restarting
 a session or rerunning a notebook loads results instead of recomputing them.
 
-The package is under construction. See the [API reference](api/reference.md).
+See the [API reference](api/reference.md) for full docstrings.
+
+## Quick start (inline form)
+
+For a single cached method, configure `@stash` inline:
+
+```julia
+using Stash
+
+@stash directory="results" version="2" ignore=(:workers,) function simulate(
+    x;
+    seed = 42,
+    workers = 4,
+)
+    return (samples = x .* seed, total = sum(x))
+end
+
+x = [1.0, 2.0]
+simulate(x)                         # compute and publish on a miss
+simulate(x; workers = 8, seed = 42) # hit: same entry (`:workers` is ignored)
+refresh(simulate, x)                # recompute and atomically replace on success
+exists(simulate, x)                 # Bool, presence only (does not read contents)
+cachepath(simulate, x)              # String, no filesystem access by Stash
+invalidate!(simulate, x)            # Bool, true if removed
+cache_info(simulate)                # Stash.CacheInfo(entries, size_bytes)
+clear!(simulate)                    # remove all entries for the current version
+```
+
+## Multiple cached methods (declaration form)
+
+To cache multiple methods on the same generic function, declare the shared
+options (`directory`, `namespace`, `version`) once before defining the methods:
+
+```julia
+using Stash
+
+@stash directory="results" namespace="analysis.fit" version="2" function fit end
+
+@stash ignore=(:verbose,) fit(x::Vector; verbose = false) = sum(x)
+@stash fit(x::Matrix) = sum(x; dims = 1)
+fit(x::Number) = x                  # ordinary uncached method
+
+cache_info(fit)                     # counts both cached methods in version "2"
+clear!(fit)                         # clears both cached methods in version "2"
+```
+
+Uncached overloads dispatch normally without caching, and calling a cache
+operation (`refresh`, `exists`, `cachepath`, `invalidate!`) on an uncached
+method raises `ArgumentError`.
+
+## Configuration options
+
+| Option | Default | Scope | Meaning |
+| --- | --- | --- | --- |
+| `directory` | `".stash"` | Generic function | Nonempty root directory for entries |
+| `namespace` | `"<Module>.<name>"` | Generic function | Subdirectory identifying the function |
+| `version` | `"1"` | Generic function | Manual cache version |
+| `ignore` | `()` | Method | Tuple of parameter names excluded from keys |
+
+`namespace` and `version` must be nonempty strings without `.`, `..`, `/` , `\`,
+or NUL bytes.
+
+## Custom key projections (`Stash.cachekey`)
+
+Built-in types (primitives, strings, symbols, tuples, named tuples, vectors,
+`Dict{String,V}`, and dense `Array{T,N}` of supported `isbits` elements) are
+hashed directly with length-framed SHA-256. User-defined structs are not hashed
+implicitly; opt in by defining `Stash.cachekey` to return a supported value:
+
+```julia
+struct Grid
+    lo::Float64
+    hi::Float64
+    n::Int
+end
+
+Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
+```
+
+## Storage, versioning, and safety
+
+- **Layout:** `<directory>/<namespace>/<version>/<64-hex-sha256>.jld2`, stored
+  as a format-1 JLD2 file with a 32-byte raw SHA-256 trailer.
+- **Manual versioning:** You own invalidation. Bump `version` whenever the
+  function body, its dependencies, external data, `Stash.cachekey` projections,
+  or stored result types change.
+- **Failure preservation:** Entries are published atomically via a temporary
+  file and rename. A failed `refresh` or failed read never overwrites or deletes
+  an existing good entry, and a broken entry never silently recomputes.
+- **Trusted cache roots:** Checksums detect accidental corruption and provide no
+  cryptographic authentication. Always use a trusted cache root.
+- **Pluto notebooks:** Pluto assigns ephemeral module names to notebook cells.
+  Pass an explicit, stable `namespace` (such as `namespace="my_notebook.sim"`)
+  and keep custom result types in a stable, loaded package or module.
+
+## Errors
+
+All Stash-specific errors subtype `Stash.StashError`:
+
+- `Stash.ValueTypeError`: unsupported argument, `Stash.cachekey` cycle/projection,
+  or forbidden top-level return value (`Function`, `Ptr`, `IO`, `Task`, `Module`).
+- `Stash.StorageFormatError`: unsafe path (e.g. symlink), malformed/truncated
+  file, unsupported format version, or incompatible restored type.
+- `Stash.DigestMismatchError`: `:checksum` trailer or `:argument_digest`
+  mismatch.

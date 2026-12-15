@@ -12,7 +12,7 @@ const _METHOD_BINDERS = IdDict{Method, Function}()
 const _REGISTERED_SIGNATURES = IdDict{Any, Set{String}}()
 
 _stash_declared(::Any) = false
-_has_stash_config(f) = hasmethod(cache_config, Tuple{typeof(f)})
+_has_stash_config(f) = cache_config(f) !== nothing
 
 function _lookup_binder(m::Method)
     return lock(_BINDER_LOCK) do
@@ -530,6 +530,36 @@ function _expand_definition(opts, def, mod::Module)
     end
 end
 
+"""
+    @stash [options...] function f end
+    @stash [options...] function f(args...; kwargs...) ... end
+    @stash [options...] f(args...; kwargs...) = ...
+
+Persistently memoize a deterministic Julia method (or configure a generic
+function for multiple cached methods) on disk using SHA-256 argument keys and
+atomic JLD2 snapshots.
+
+## Options
+- `directory::AbstractString = ".stash"`: generic-function option; nonempty
+  root directory where entries are stored.
+- `namespace::AbstractString = "<Module>.<name>"`: generic-function option;
+  subdirectory identifying the function. Use a stable explicit `namespace` in
+  notebooks such as Pluto where module names are ephemeral.
+- `version::AbstractString = "1"`: generic-function option; manual cache
+  version. Bump `version` whenever the implementation, dependencies, key
+  projections, or stored result types change.
+- `ignore::Tuple{Vararg{Symbol}} = ()`: method-level option; tuple of declared
+  parameter names excluded from the cache key. Ignored parameters must not
+  affect the return value.
+
+## Forms
+- **Inline (single cached method):** pass `directory`, `namespace`, `version`,
+  and/or `ignore` directly on the method definition.
+- **Declaration (multiple cached methods):** declare shared options once with
+  `@stash [directory=...] [namespace=...] [version=...] function f end`, then
+  attach `@stash [ignore=(...)]` to each cached method. Uncached overloads can
+  be defined normally without `@stash`.
+"""
 macro stash(args...)
     isempty(args) && throw(ArgumentError("@stash requires a function declaration or definition"))
     expr = args[end]
