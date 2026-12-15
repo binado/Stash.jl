@@ -9,11 +9,7 @@ const JLD2_VERSION = string(pkgversion(JLD2))
 
 # Reject top-level results that cannot meaningfully round-trip across sessions.
 function validate_result_value(result)
-    if result isa Function ||
-            result isa Ptr ||
-            result isa IO ||
-            result isa Task ||
-            result isa Module
+    if result isa Union{Function, Ptr, IO, Task, Module}
         throw(
             ValueTypeError(
                 "result",
@@ -56,7 +52,7 @@ function write_snapshot(
     return nothing
 end
 
-function _read_metadata(f::JLD2.JLDFile, key::String, path_str::String)
+function read_metadata(f::JLD2.JLDFile, key::String, path_str::String)
     if !haskey(f, key)
         throw(StorageFormatError(path_str, "missing required metadata $(repr(key))"))
     end
@@ -72,8 +68,8 @@ function _read_metadata(f::JLD2.JLDFile, key::String, path_str::String)
     end
 end
 
-function _read_string_metadata(f::JLD2.JLDFile, key::String, path_str::String)
-    value = _read_metadata(f, key, path_str)
+function read_string_metadata(f::JLD2.JLDFile, key::String, path_str::String)
+    value = read_metadata(f, key, path_str)
     if !(value isa AbstractString)
         throw(
             StorageFormatError(
@@ -85,12 +81,12 @@ function _read_string_metadata(f::JLD2.JLDFile, key::String, path_str::String)
     return String(value)
 end
 
-function _verify_snapshot_metadata(
+function verify_snapshot_metadata(
         f::JLD2.JLDFile,
         path_str::String,
         expected_digest::String,
     )
-    format_version = _read_metadata(f, "format_version", path_str)
+    format_version = read_metadata(f, "format_version", path_str)
     if !(format_version isa Integer) ||
             format_version isa Bool ||
             format_version != FORMAT_VERSION
@@ -102,7 +98,7 @@ function _verify_snapshot_metadata(
         )
     end
 
-    stored_digest = _read_string_metadata(f, "argument_digest", path_str)
+    stored_digest = read_string_metadata(f, "argument_digest", path_str)
     if stored_digest != expected_digest
         throw(
             DigestMismatchError(
@@ -114,20 +110,20 @@ function _verify_snapshot_metadata(
         )
     end
 
-    stored_result_type = _read_string_metadata(f, "result_type", path_str)
+    stored_result_type = read_string_metadata(f, "result_type", path_str)
 
     if !haskey(f, "result")
         throw(StorageFormatError(path_str, "missing required dataset \"result\""))
     end
 
     for key in ("stash_version", "jld2_version", "julia_version")
-        _read_string_metadata(f, key, path_str)
+        read_string_metadata(f, key, path_str)
     end
 
     return stored_result_type
 end
 
-function _validate_restored_result(
+function validate_restored_result(
         result,
         stored_result_type::String,
         expected_return_type::Type,
@@ -220,9 +216,9 @@ function read_snapshot(
     end
 
     try
-        stored_result_type = _verify_snapshot_metadata(f, path_str, expected_digest)
+        stored_result_type = verify_snapshot_metadata(f, path_str, expected_digest)
         result = f["result"]
-        return _validate_restored_result(result, stored_result_type, expected_return_type, path_str)
+        return validate_restored_result(result, stored_result_type, expected_return_type, path_str)
     finally
         close(f)
     end

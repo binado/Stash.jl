@@ -129,24 +129,23 @@ function resolve_cache_config(f)
     return validate_config(cfg)
 end
 
-function is_hex_digest(s::AbstractString)
-    ncodeunits(s) == 64 || return false
-    for b in codeunits(s)
+# Check raw bytes so that names with multibyte characters are rejected rather
+# than raising `StringIndexError` at a non-character boundary.
+function is_hex_digest(bytes::AbstractVector{UInt8})
+    length(bytes) == 64 || return false
+    for b in bytes
         (('0' % UInt8 <= b <= '9' % UInt8) || ('a' % UInt8 <= b <= 'f' % UInt8)) ||
             return false
     end
     return true
 end
 
+is_hex_digest(s::AbstractString) = is_hex_digest(codeunits(s))
+
 function is_entry_filename(name::AbstractString)
     ncodeunits(name) == 69 || return false
     endswith(name, ".jld2") || return false
-    for i in 1:64
-        b = codeunit(name, i)
-        (('0' % UInt8 <= b <= '9' % UInt8) || ('a' % UInt8 <= b <= 'f' % UInt8)) ||
-            return false
-    end
-    return true
+    return is_hex_digest(view(codeunits(name), 1:64))
 end
 
 # Resolve paths against `pwd()` at operation time with no filesystem I/O.
@@ -241,14 +240,14 @@ function clear!(cfg::CacheConfig)
     return nothing
 end
 
-function _resolve_call_target(f, args...; kwargs...)
+function resolve_call_target(f, args...; kwargs...)
     bc = bind_call(f, args...; kwargs...)
     cfg = resolve_cache_config(f)
     digest = call_digest(cfg, bc.signature, retained_pairs(bc.retained))
     return bc, cfg, digest
 end
 
-@inline function _infer_call_return_type(f::F, args::A, kwargs) where {F, A <: Tuple}
+@inline function infer_call_return_type(f::F, args::A, kwargs) where {F, A <: Tuple}
     if isempty(kwargs)
         return infer_return_type(f, A)
     end
@@ -260,8 +259,8 @@ end
 end
 
 function refresh(f::F, args...; kwargs...) where {F}
-    T = _infer_call_return_type(f, args, kwargs)
-    bc, cfg, digest = _resolve_call_target(f, args...; kwargs...)
+    T = infer_call_return_type(f, args, kwargs)
+    bc, cfg, digest = resolve_call_target(f, args...; kwargs...)
     check_entry_target(cfg, digest)
     path = entry_path(cfg, digest)
     result = bc.impl(bc.args...)
@@ -270,8 +269,8 @@ function refresh(f::F, args...; kwargs...) where {F}
 end
 
 function load(f::F, args...; kwargs...) where {F}
-    T = _infer_call_return_type(f, args, kwargs)
-    bc, cfg, digest = _resolve_call_target(f, args...; kwargs...)
+    T = infer_call_return_type(f, args, kwargs)
+    bc, cfg, digest = resolve_call_target(f, args...; kwargs...)
     path = entry_path(cfg, digest)
     # The bound arguments can narrow the return type used to validate the entry.
     expected_type = infer_return_type(bc.impl, typeof(bc.args))
@@ -281,17 +280,17 @@ function load(f::F, args...; kwargs...) where {F}
 end
 
 function exists(f, args...; kwargs...)
-    _, cfg, digest = _resolve_call_target(f, args...; kwargs...)
+    _, cfg, digest = resolve_call_target(f, args...; kwargs...)
     return exists(cfg, digest)
 end
 
 function cachepath(f, args...; kwargs...)
-    _, cfg, digest = _resolve_call_target(f, args...; kwargs...)
+    _, cfg, digest = resolve_call_target(f, args...; kwargs...)
     return entry_path(cfg, digest)
 end
 
 function invalidate!(f, args...; kwargs...)
-    _, cfg, digest = _resolve_call_target(f, args...; kwargs...)
+    _, cfg, digest = resolve_call_target(f, args...; kwargs...)
     return invalidate!(cfg, digest)
 end
 

@@ -84,6 +84,15 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
 - **`ignore`** (default `()`): per-method tuple of parameter names excluded from
   the cache key. Ignore a parameter only if it cannot affect the result.
 
+A relative `directory` is resolved against `pwd()` at each operation, so calling
+`cd` mid-session moves the cache; use an absolute path to pin it.
+
+Cache keys include type names as printed by Julia (`show`) and, for
+`Stash.cachekey` types, their module paths. A Julia upgrade that changes type
+printing, or a different defining module (for example a Pluto workspace), yields
+new keys and recomputation: this causes cache misses, never wrong results. Set an
+explicit stable `namespace` and bump `version` as needed.
+
 Stash sorts `Dict{String,V}` keys before hashing. Only use these dictionaries
 when the result is independent of iteration order. Functions, random number
 generators and array views are unsupported as cache keys.

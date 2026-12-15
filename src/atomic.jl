@@ -1,31 +1,29 @@
 using Random: randstring
 
-# Returns true for temporary staging filenames created by `publish_atomic`.
-is_temp_file(name::AbstractString) = startswith(name, ".tmp-")
-
+# Create an empty, uniquely named staging file in `dir` with `O_EXCL`. Not
+# `mktemp`: `mkstemp` creates files with mode 0600, and the published entry
+# would then be unreadable to other users of a shared cache. Mode 0644 here is
+# reduced by the process umask, matching ordinary file creation.
 function create_temp_file(dir::AbstractString)
+    flags = Base.Filesystem.JL_O_WRONLY | Base.Filesystem.JL_O_CREAT | Base.Filesystem.JL_O_EXCL
     while true
         path = joinpath(dir, ".tmp-" * randstring(16))
         try
-            io = Base.Filesystem.open(
-                path,
-                Base.Filesystem.JL_O_WRONLY |
-                    Base.Filesystem.JL_O_CREAT |
-                    Base.Filesystem.JL_O_EXCL,
-                0o644,
-            )
-            close(io)
+            close(Base.Filesystem.open(path, flags, 0o644))
             return path
         catch err
-            if err isa Base.IOError && err.code == Base.UV_EEXIST
-                continue
-            end
+            err isa Base.IOError && err.code == Base.UV_EEXIST && continue
             rethrow()
         end
     end
     return
 end
 
+# Rename `oldpath` to `newpath`, atomically replacing an existing file. This
+# calls `jl_fs_rename` (a single `rename(2)`/`MoveFileEx` call) directly because
+# `mv(src, dst; force = true)` removes the destination first and so is not an
+# atomic replace. `Base.Filesystem.rename` wraps the same call but is not public
+# API, so the ccall is kept for stability across the supported Julia versions.
 function rename_atomic(oldpath::AbstractString, newpath::AbstractString)
     err = ccall(:jl_fs_rename, Int32, (Cstring, Cstring), oldpath, newpath)
     if err < 0
