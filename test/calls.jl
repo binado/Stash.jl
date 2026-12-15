@@ -228,6 +228,7 @@ try
 
             missing_root = joinpath(_CALLS_ROOT, "no_io_root")
             @test_throws Stash.CacheMissError(cachepath(M.f_any, 1)) load(M.f_any, 1)
+            @test_throws Stash.CacheMissError @load_only M.f_any(1)
             @test !ispath(missing_root)
 
             x = 6
@@ -240,6 +241,12 @@ try
 
             @test M.sim(x, 10; seed = 100) == 116
             @test load(M.sim, x; workers = 8) == 116
+            @test (@load_only M.sim(x, 10)) == 116
+            @test (@load_only M.sim(x, 10; seed = 100)) == 116
+            let load = nothing, args = (x, 10), kwargs = (seed = 100,), calls = Ref(0)
+                @test (@load_only (calls[] += 1; M.sim)(args...; kwargs...)) == 116
+                @test calls[] == 1
+            end
             @test M.POS_DEFAULTS[] == 2
             @test M.KW_DEFAULTS[] == 2
             @test M.EXECS[] == 1

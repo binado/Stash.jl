@@ -11,6 +11,7 @@ using Test
             [
                 :Stash,
                 Symbol("@stash"),
+                Symbol("@load_only"),
                 :load,
                 :refresh,
                 :exists,

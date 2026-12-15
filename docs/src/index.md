@@ -24,6 +24,7 @@ x = [1.0, 2.0]
 simulate(x)                         # compute and publish on a miss
 simulate(x; workers = 8, seed = 42) # hit: same entry (`:workers` is ignored)
 load(simulate, x; seed = 42)        # read the cached result or throw Stash.CacheMissError
+@load_only simulate(x; seed = 42)   # same read using ordinary call syntax
 refresh(simulate, x)                # recompute and atomically replace on success
 exists(simulate, x)                 # Bool, presence only (does not read contents)
 cachepath(simulate, x)              # String, no filesystem access by Stash
@@ -33,6 +34,9 @@ clear!(simulate)                    # remove all entries for the current version
 ```
 
 ## Read a result without computing it
+
+Prefix a call with `@load_only` to require an existing result. For example,
+`result = @load_only simulate(x; seed = 42)` leaves the call itself unchanged.
 
 Use `load(simulate, x; seed = 42)` in a notebook that consumes results from
 another session. Both sessions must use the same cache directory, namespace,
