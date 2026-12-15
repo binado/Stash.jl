@@ -70,11 +70,16 @@ function _try_read_entry(
         expected_type::Type,
     )
     check_entry_target(cfg, digest) || return _CacheMiss()
-    try
-        return read_snapshot(path, digest, expected_type)
+    io = try
+        open(path, "r")
     catch err
         _is_enoent(err) && return _CacheMiss()
         rethrow()
+    end
+    try
+        return read_snapshot(io, path, digest, expected_type)
+    finally
+        close(io)
     end
 end
 
