@@ -3,9 +3,11 @@
 
 Persistent disk memoization for deterministic Julia functions.
 
-The package is under construction; see the design issue on GitHub for the
-planned API (`@stash`, `refresh`, `cachepath`, `invalidate!`, `cache_info`,
-`clear!`) and storage contract.
+Exports `@stash`, `refresh`, `exists`, `cachepath`, `invalidate!`, `cache_info`,
+and `clear!`. Extension hooks and diagnostic types (`Stash.cachekey`,
+`Stash.CacheInfo`, `Stash.StashError`, `Stash.ValueTypeError`,
+`Stash.StorageFormatError`, and `Stash.DigestMismatchError`) are qualified
+under `Stash`.
 """
 module Stash
 

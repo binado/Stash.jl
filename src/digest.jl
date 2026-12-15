@@ -1,6 +1,24 @@
-# Extension hook for user-defined types.
-# Built-in encoders take precedence; users add methods on `Stash.cachekey`
-# returning supported values.
+"""
+    Stash.cachekey(x)
+
+Extension hook for hashing user-defined types in `@stash` cache keys.
+
+Built-in encoders take precedence over `Stash.cachekey`. To make a custom type
+hashable, define a `Stash.cachekey` method returning a supported built-in value
+(such as a tuple, named tuple, primitive, string, or dense array) that captures
+everything `x` contributes to the computation. Returning a value of the same type
+or an unsupported type raises [`Stash.ValueTypeError`](@ref).
+
+```julia
+struct Grid
+    lo::Float64
+    hi::Float64
+    n::Int
+end
+
+Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
+```
+"""
 function cachekey end
 
 # Internal digest interface implemented by T02 / T07 and consumed by T06 / T08.

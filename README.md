@@ -6,31 +6,82 @@
 
 Persistent disk memoization for deterministic Julia functions.
 
-> [!WARNING]
-> Stash.jl is under construction. The API below is the planned design and is
-> not implemented yet.
-
 ## Usage
+
+### Single cached method (inline form)
 
 ```julia
 using Stash
 
-@stash version="2" ignore=(:workers,) function simulate(x; seed=42, workers=4)
-    # expensive, deterministic computation
+@stash directory="results" version="2" ignore=(:workers,) function simulate(
+    x;
+    seed = 42,
+    workers = 4,
+)
+    return (samples = x .* seed, total = sum(x))
 end
 
-simulate(x)                # load from disk, or compute and store
-refresh(simulate, x)       # always recompute and replace this entry
-cachepath(simulate, x)     # path of the entry, without touching the disk
-invalidate!(simulate, x)   # delete this entry
-cache_info(simulate)       # entry count and size for the current version
-clear!(simulate)           # delete all entries for the current version
+x = [1.0, 2.0]
+simulate(x)                         # load from disk, or compute and store
+simulate(x; workers = 8, seed = 42) # hit: same entry (`:workers` is ignored)
+refresh(simulate, x)                # recompute and atomically replace on success
+exists(simulate, x)                 # Bool, presence only
+cachepath(simulate, x)              # entry path without touching disk
+invalidate!(simulate, x)            # delete this entry; returns Bool
+cache_info(simulate)                # Stash.CacheInfo(entries, size_bytes)
+clear!(simulate)                    # delete all entries for the current version
 ```
 
-Entries are stored as single JLD2 files under
-`<directory>/<module>.<function>/<version>/<sha256>.jld2`. You own invalidation:
-bump `version` whenever the code, its dependencies, or the definitions of
-stored result types change.
+### Multiple cached methods (declaration form)
+
+Declare shared generic-function options once before defining cached methods:
+
+```julia
+using Stash
+
+@stash directory="results" namespace="analysis.fit" version="2" function fit end
+
+@stash ignore=(:verbose,) fit(x::Vector; verbose = false) = sum(x)
+@stash fit(x::Matrix) = sum(x; dims = 1)
+fit(x::Number) = x                  # ordinary uncached method
+
+cache_info(fit)                     # both cached methods in version "2"
+clear!(fit)                         # same scope
+```
+
+### Custom key types (`Stash.cachekey`)
+
+User-defined structs are not hashed implicitly. Define `Stash.cachekey` to
+project them onto supported built-in values:
+
+```julia
+struct Grid
+    lo::Float64
+    hi::Float64
+    n::Int
+end
+
+Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
+```
+
+### Options and contract
+
+- **`directory`** (default `".stash"`): root directory for cache entries.
+- **`namespace`** (default `"<Module>.<name>"`): subdirectory for the function.
+  In Pluto notebooks, pass an explicit stable `namespace` per function and keep
+  result types in a stable, loaded module.
+- **`version`** (default `"1"`): manual cache version. Bump `version` whenever
+  the code, dependencies, external data, `Stash.cachekey` projections, or stored
+  result types change.
+- **`ignore`** (default `()`): per-method tuple of parameter names excluded from
+  the cache key.
+
+Entries are stored at `<directory>/<namespace>/<version>/<sha256>.jld2` with a
+32-byte SHA-256 trailer and published atomically. A failed `refresh` preserves
+any existing good entry, and a corrupted entry raises `Stash.StashError`
+(`Stash.ValueTypeError`, `Stash.StorageFormatError`, or
+`Stash.DigestMismatchError`) rather than silently recomputing. Checksums detect
+accidental corruption only; always use a trusted cache root.
 
 ## License
 
