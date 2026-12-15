@@ -29,6 +29,9 @@ end
             name = "ProcessFixturePkg"
             uuid = "7a1d8b5a-3c2e-4f9a-8b1d-2e3f4a5b6c7d"
             version = "0.1.0"
+
+            [deps]
+            Stash = "69cc3d5a-d94f-4176-a504-836cb46419f8"
             """,
         )
         write(
@@ -36,7 +39,12 @@ end
             """
             module ProcessFixturePkg
 
+            using Stash
             export GridSpec, SampleResult
+
+            @stash directory = joinpath(@__DIR__, "..", "cache") function precompiled_fn end
+            @stash precompiled_fn(x, y = 2; factor = 3) = x + y * factor
+            @stash precompiled_fn(x::Int, y::Int; factor = 3) = (x + y) * factor
 
             struct GridSpec
                 lo::Float64
@@ -114,6 +122,15 @@ end
                 info = cache_info(compute_sample)
                 @assert info == Stash.CacheInfo(1, Int64(filesize(p)))
                 println("OK:seed")
+            elseif MODE == "precompiled_binding"
+                f = ProcessFixturePkg.precompiled_fn
+                @assert Base.isprecompiled(Base.PkgId(ProcessFixturePkg))
+                @assert f(1; factor = 4) == 12
+                @assert cachepath(f, 1; factor = 4) == cachepath(f, 1, 2; factor = 4)
+                @assert exists(f, 1; factor = 4)
+                @assert refresh(f, 1) == 9
+                @assert invalidate!(f, 1; factor = 4)
+                println("OK:precompiled_binding")
             elseif MODE == "reuse_and_refresh"
                 @assert exists(compute_sample, g, w)
                 p = cachepath(compute_sample, g, w)
@@ -216,6 +233,12 @@ end
             r1 = _run_julia_snippet(project_dir, pkg_parent, worker_script, cache_root, "seed")
             @test r1.exitcode == 0
             @test occursin("OK:seed", r1.stdout)
+
+            precompiled = _run_julia_snippet(
+                project_dir, pkg_parent, worker_script, cache_root, "precompiled_binding",
+            )
+            @test precompiled.exitcode == 0
+            @test occursin("OK:precompiled_binding", precompiled.stdout)
 
             r2 = _run_julia_snippet(
                 project_dir,

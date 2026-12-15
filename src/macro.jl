@@ -8,39 +8,46 @@ struct BoundCall{F, R <: Tuple, A <: Tuple}
 end
 
 const _BINDER_LOCK = ReentrantLock()
-const _METHOD_BINDERS = IdDict{Method, Function}()
-const _REGISTERED_SIGNATURES = IdDict{Any, Set{String}}()
+const _BINDER_REGISTRY = Symbol("#stash_method_binders#")
 
 _stash_declared(::Any) = false
+_inline_signature(::Any) = nothing
 _has_stash_config(f) = cache_config(f) !== nothing
 
 function _lookup_binder(m::Method)
+    isdefined(m.module, _BINDER_REGISTRY) || return nothing
     return lock(_BINDER_LOCK) do
-        get(_METHOD_BINDERS, m, nothing)
+        get(getfield(m.module, _BINDER_REGISTRY), m, nothing)
     end
 end
 
-function _register_methods!(
-        f,
-        before::Set{Method},
-        binder::Function,
-        sig_desc::String,
-    )
-    after = Set(methods(f))
-    added = setdiff(after, before)
+function _wrapper_methods(f, has_keywords)
+    found = Set(methods(f))
+    if has_keywords
+        union!(found, methods(Core.kwcall, Tuple{NamedTuple, typeof(f), Vararg{Any}}))
+    end
+    return found
+end
+
+function _register_methods!(registry, f, before, binder, has_keywords)
+    added = setdiff(_wrapper_methods(f, has_keywords), before)
     return lock(_BINDER_LOCK) do
         for m in added
-            _METHOD_BINDERS[m] = binder
+            registry[m] = binder
         end
-        sigs = get!(() -> Set{String}(), _REGISTERED_SIGNATURES, f)
-        push!(sigs, sig_desc)
         nothing
     end
 end
 
 function _bind_call(f::Function, args...; kwargs...)
-    hasmethod(f, typeof(args)) || throw(MethodError(f, args))
-    m = which(f, typeof(args))
+    if isempty(kwargs)
+        target, values = f, args
+    else
+        target, values = Core.kwcall, (NamedTuple(kwargs), f, args...)
+    end
+    types = Base.typesof(values...)
+    hasmethod(target, types) || throw(MethodError(target, values))
+    m = which(target, types)
     binder = _lookup_binder(m)
     binder === nothing && throw(
         ArgumentError("call to $(f) does not target a @stash-cached method")
@@ -150,17 +157,13 @@ function _check_method_allowed(f, has_shared_opts::Bool, sig_desc::String)
         )
         return nothing
     end
-    if _has_stash_config(f)
-        sigs = lock(_BINDER_LOCK) do
-            copy(get(_REGISTERED_SIGNATURES, f, Set{String}()))
-        end
-        if !isempty(sigs) && !(sig_desc in sigs)
-            throw(
-                ArgumentError(
-                    "a @stash declaration is required before adding a second cached method to $(f)"
-                ),
-            )
-        end
+    previous = _inline_signature(f)
+    if previous !== nothing && previous != sig_desc
+        throw(
+            ArgumentError(
+                "a @stash declaration is required before adding a second cached method to $(f)"
+            ),
+        )
     end
     return nothing
 end
@@ -298,6 +301,64 @@ function _param_impl_expr(p)
     return p.type === nothing ? p.var : Expr(:(::), p.var, p.type)
 end
 
+function _collect_symbols!(symbols, ex)
+    if ex isa Symbol
+        push!(symbols, ex)
+    elseif ex isa Expr && ex.head !== :quote
+        for arg in ex.args
+            _collect_symbols!(symbols, arg)
+        end
+    end
+    return symbols
+end
+
+_syntax_symbols(exprs) = foldl(_collect_symbols!, exprs; init = Set{Symbol}())
+
+function _forwarder_typevars(passed, whereparams)
+    used = _syntax_symbols(passed)
+    params = []
+    for (i, param) in enumerate(whereparams)
+        name = param isa Symbol ? param : param.head === :comparison ? param.args[3] : param.args[1]
+        if name in used || name in _syntax_symbols(@view whereparams[(i + 1):end])
+            push!(params, param)
+        end
+    end
+    return params
+end
+
+function _optional_binders(binder, target, pos_specs, whereparams)
+    bindings = Expr[]
+    optional = findall(p -> p.has_default, pos_specs)
+    isempty(optional) && return bindings
+    for i in optional
+        passed = pos_specs[1:(i - 1)]
+        absent = pos_specs[i:last(optional)]
+        defaults = [p.default for p in absent]
+        # Match Julia's optional-positional-defs lowering. It forwards all
+        # remaining defaults unless one mentions an omitted argument's syntax.
+        absent_args = _param_impl_expr.(absent)
+        if !isdisjoint(_syntax_symbols(defaults), _syntax_symbols(absent_args))
+            defaults = defaults[1:1]
+        end
+
+        kwargs = gensym(:kwargs)
+        args = _param_impl_expr.(passed)
+        sig = Expr(:call, binder, Expr(:parameters, Expr(:..., kwargs)), args...)
+        typevars = _forwarder_typevars(args, whereparams)
+        isempty(typevars) || (sig = Expr(:where, sig, typevars...))
+        body = Expr(
+            :call,
+            GlobalRef(Stash, :_bind_call),
+            Expr(:parameters, Expr(:..., kwargs)),
+            target,
+            (p.var for p in passed)...,
+            defaults...,
+        )
+        push!(bindings, Expr(:function, sig, body))
+    end
+    return bindings
+end
+
 function _canonical_signature(pos_specs, whereparams)
     pos_strs = String[]
     for p in pos_specs
@@ -350,7 +411,12 @@ function _expand_definition(opts, def, mod::Module)
     has_rtype = haskey(def, :rtype)
 
     anon_counter = Ref(0)
-    pos_specs = [_parse_pos_param(a, anon_counter) for a in raw_args]
+    pos_specs = [
+        _parse_pos_param(
+            a isa Expr && a.head === :kw ? Expr(:kw, a.args[1], macroexpand(mod, a.args[2])) : a,
+            anon_counter,
+        ) for a in raw_args
+    ]
     kw_specs = [_parse_kw_param(k) for k in raw_kwargs]
     all_specs = vcat(pos_specs, kw_specs)
 
@@ -379,6 +445,7 @@ function _expand_definition(opts, def, mod::Module)
 
     impl_sym = gensym(:stash_impl)
     binder_sym = gensym(:stash_binder)
+    target_sym = gensym(:stash_target)
     mask_sym = gensym(:stash_mask)
     before_sym = gensym(:stash_before)
     cfg_sym = gensym(:stash_cfg)
@@ -409,12 +476,13 @@ function _expand_definition(opts, def, mod::Module)
     binder_def = Dict{Symbol, Any}(
         :head => :function,
         :name => binder_sym,
-        :args => wrapper_args,
+        :args => Any[p.variadic ? Expr(:..., p.var) : _param_impl_expr(p) for p in pos_specs],
         :kwargs => wrapper_kwargs,
         :body => binder_body,
     )
     !isempty(whereparams) && (binder_def[:whereparams] = whereparams)
     binder_expr = esc(combinedef(binder_def))
+    optional_binders = map(esc, _optional_binders(binder_sym, target_sym, pos_specs, whereparams))
 
     wrapper_body = quote
         local $(ret_sym) = $(GlobalRef(Stash, :_filter_retained))(
@@ -422,7 +490,7 @@ function _expand_definition(opts, def, mod::Module)
             $(retained_tuple_expr),
         )
         return $(GlobalRef(Stash, :_stash_call))(
-            $(name),
+            $(target_sym),
             $(impl_sym),
             $(sig_desc),
             $(ret_sym),
@@ -499,11 +567,14 @@ function _expand_definition(opts, def, mod::Module)
         end
     end
 
+    has_keywords = !isempty(kw_specs)
+    snapshot = :($(GlobalRef(Stash, :_wrapper_methods))($(esc(name)), $(has_keywords)))
     before_expr = if is_sym_name
-        :(Base.isdefined($(mod), $(QuoteNode(name))) ? Set(methods($(esc(name)))) : Set{Method}())
+        :(Base.isdefined($(mod), $(QuoteNode(name))) ? $(snapshot) : Set{Method}())
     else
-        :(Set(methods($(esc(name)))))
+        snapshot
     end
+    registry = esc(_BINDER_REGISTRY)
 
     return quote
         local $(esc(mask_sym)) = $(GlobalRef(Stash, :_validate_ignore))(
@@ -515,16 +586,23 @@ function _expand_definition(opts, def, mod::Module)
         $(precheck_config_expr)
         $(impl_expr)
         $(binder_expr)
+        $(optional_binders...)
         local $(esc(before_sym)) = $(before_expr)
         $(wrapper_expr)
+        const $(esc(target_sym)) = $(esc(name))
+        if !Base.isdefined($(mod), $(QuoteNode(_BINDER_REGISTRY)))
+            const $(registry) = IdDict{Method, Function}()
+        end
         $(GlobalRef(Stash, :_register_methods!))(
+            $(registry),
             $(esc(name)),
             $(esc(before_sym)),
             $(esc(binder_sym)),
-            $(sig_desc),
+            $(has_keywords),
         )
         if $(esc(cfg_sym)) !== nothing
             $(GlobalRef(Stash, :cache_config))(::typeof($(esc(name)))) = $(esc(cfg_sym))
+            $(GlobalRef(Stash, :_inline_signature))(::typeof($(esc(name)))) = $(sig_desc)
         end
         $(esc(name))
     end
