@@ -86,4 +86,5 @@ using Test
     include("golden_digests.jl")
     include("binding.jl")
     include("atomic.jl")
+    include("storage.jl")
 end

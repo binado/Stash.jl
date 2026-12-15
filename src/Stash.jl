@@ -17,6 +17,7 @@ export @stash, refresh, exists, cachepath, invalidate!, cache_info, clear!
 include("errors.jl")
 include("entries.jl")
 include("digest.jl")
+include("storage.jl")
 include("macro.jl")
 include("atomic.jl")
 
