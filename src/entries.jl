@@ -242,18 +242,18 @@ function clear!(cfg::CacheConfig)
 end
 
 function _resolve_call_target(f, args...; kwargs...)
-    bc = _bind_call(f, args...; kwargs...)
+    bc = bind_call(f, args...; kwargs...)
     cfg = resolve_cache_config(f)
-    digest = call_digest(cfg, bc.signature, _retained_pairs(bc.retained))
+    digest = call_digest(cfg, bc.signature, retained_pairs(bc.retained))
     return bc, cfg, digest
 end
 
 @inline function _infer_call_return_type(f::F, args::A, kwargs) where {F, A <: Tuple}
     if isempty(kwargs)
-        return _infer_return_type(f, A)
+        return infer_return_type(f, A)
     end
     kw = NamedTuple(kwargs)
-    return _infer_return_type(
+    return infer_return_type(
         Core.kwcall,
         Tuple{typeof(kw), F, A.parameters...},
     )
@@ -274,9 +274,9 @@ function load(f::F, args...; kwargs...) where {F}
     bc, cfg, digest = _resolve_call_target(f, args...; kwargs...)
     path = entry_path(cfg, digest)
     # The bound arguments can narrow the return type used to validate the entry.
-    expected_type = _infer_return_type(bc.impl, typeof(bc.args))
-    hit = _try_read_entry(cfg, path, digest, expected_type)
-    hit isa _CacheMiss && throw(CacheMissError(path))
+    expected_type = infer_return_type(bc.impl, typeof(bc.args))
+    hit = try_read_entry(cfg, path, digest, expected_type)
+    hit isa CacheMiss && throw(CacheMissError(path))
     return hit::T
 end
 
