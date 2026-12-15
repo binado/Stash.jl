@@ -60,6 +60,20 @@
         end
     end
 
+    @testset "Cleanup warns without masking the write failure" begin
+        mktempdir() do root
+            failure = ErrorException("write failed")
+            @test_logs (:warn, r"Failed to remove temporary cache file") begin
+                @test_throws failure Stash.publish_atomic(joinpath(root, "entry.jld2")) do tmp
+                    rm(tmp)
+                    mkdir(tmp)
+                    touch(joinpath(tmp, "keep"))
+                    throw(failure)
+                end
+            end
+        end
+    end
+
     @testset "Failed renames clean up without unlink-first or copy fallback" begin
         mktempdir() do root
             # An empty directory at `dest` would be deleted by `mv(...; force=true)`
