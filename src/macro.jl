@@ -105,12 +105,7 @@ function _stash_call(
     return hit::T
 end
 
-function _default_namespace(mod::Module, name_sym::Symbol, f)
-    if f === nothing
-        return string(mod, ".", name_sym)
-    end
-    return string(parentmodule(f), ".", nameof(f))
-end
+struct _DefaultNamespace end
 
 function _prepare_declaration(f, directory, namespace, version)
     f isa Function || throw(ArgumentError("@stash target must be a Function"))
@@ -120,7 +115,7 @@ function _prepare_declaration(f, directory, namespace, version)
             "cannot add @stash declaration for $(f) after inline @stash method definition"
         ),
     )
-    ns = namespace === nothing ? string(parentmodule(f), ".", nameof(f)) : namespace
+    ns = namespace isa _DefaultNamespace ? string(parentmodule(f), ".", nameof(f)) : namespace
     return validate_config(directory, ns, version)
 end
 
@@ -135,7 +130,7 @@ function _prepare_inline_config(
     if f !== nothing && !(f isa Function)
         throw(ArgumentError("@stash target must be a Function"))
     end
-    ns = if namespace !== nothing
+    ns = if !(namespace isa _DefaultNamespace)
         namespace
     elseif f !== nothing
         string(parentmodule(f), ".", nameof(f))
@@ -327,7 +322,7 @@ function _expand_declaration(opts, name, mod::Module)
 
     dir_expr = get(opts, :directory, ".stash")
     ver_expr = get(opts, :version, "1")
-    ns_expr = get(opts, :namespace, nothing)
+    ns_expr = get(opts, :namespace, Expr(:call, GlobalRef(Stash, :_DefaultNamespace)))
     cfg_sym = gensym(:stash_cfg)
 
     return quote
@@ -335,7 +330,7 @@ function _expand_declaration(opts, name, mod::Module)
         local $(esc(cfg_sym)) = $(GlobalRef(Stash, :_prepare_declaration))(
             $(esc(name)),
             $(esc(dir_expr)),
-            $(ns_expr === nothing ? :nothing : esc(ns_expr)),
+            $(esc(ns_expr)),
             $(esc(ver_expr)),
         )
         $(GlobalRef(Stash, :cache_config))(::typeof($(esc(name)))) = $(esc(cfg_sym))
@@ -448,7 +443,7 @@ function _expand_definition(opts, def, mod::Module)
         haskey(opts, :directory) || haskey(opts, :namespace) || haskey(opts, :version)
     dir_expr = get(opts, :directory, ".stash")
     ver_expr = get(opts, :version, "1")
-    ns_expr = get(opts, :namespace, nothing)
+    ns_expr = get(opts, :namespace, Expr(:call, GlobalRef(Stash, :_DefaultNamespace)))
     ignore_expr = get(opts, :ignore, ())
 
     is_sym_name = name isa Symbol
@@ -480,7 +475,7 @@ function _expand_definition(opts, def, mod::Module)
                     $(QuoteNode(name)),
                     Base.isdefined($(mod), $(QuoteNode(name))) ? $(esc(name)) : nothing,
                     $(esc(dir_expr)),
-                    $(ns_expr === nothing ? :nothing : esc(ns_expr)),
+                    $(esc(ns_expr)),
                     $(esc(ver_expr)),
                 )
             else
@@ -495,7 +490,7 @@ function _expand_definition(opts, def, mod::Module)
                     $(QuoteNode(name)),
                     $(esc(name)),
                     $(esc(dir_expr)),
-                    $(ns_expr === nothing ? :nothing : esc(ns_expr)),
+                    $(esc(ns_expr)),
                     $(esc(ver_expr)),
                 )
             else

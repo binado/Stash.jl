@@ -83,6 +83,19 @@ using Test
         @test_throws ArgumentError Stash.validate_config(".stash", "ns", "")
         @test_throws ArgumentError Stash.validate_config(".stash", "ns", "..")
         @test_throws ArgumentError Stash.validate_config(".stash", "ns", "1/2")
+
+        mod = Module(:InvalidConfigTests)
+        Core.eval(mod, :(using Stash))
+        for option in (
+                :(@stash directory = 1 invalid_directory(x) = x),
+                :(@stash namespace = 1 invalid_namespace(x) = x),
+                :(@stash namespace = nothing invalid_null_namespace(x) = x),
+                :(@stash version = 1 invalid_version(x) = x),
+                :(@stash namespace = nothing function invalid_declaration_namespace end),
+                :(@stash version = 1 function invalid_declaration_version end),
+            )
+            @test_throws ArgumentError Core.eval(mod, option)
+        end
     end
 
     include("golden_digests.jl")
