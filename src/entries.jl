@@ -174,5 +174,48 @@ function clear!(cfg::CacheConfig)
     return nothing
 end
 
+function _resolve_call_target(f, args...; kwargs...)
+    bc = _bind_call(f, args...; kwargs...)
+    cfg = resolve_cache_config(f)
+    digest = call_digest(cfg, bc.signature, _retained_pairs(bc.retained))
+    return bc, cfg, digest
+end
+
+@inline function _infer_call_return_type(f::F, args::A, kwargs) where {F, A <: Tuple}
+    if isempty(kwargs)
+        return _infer_return_type(f, A)
+    end
+    kw = NamedTuple(kwargs)
+    return _infer_return_type(
+        Core.kwcall,
+        Tuple{typeof(kw), F, A.parameters...},
+    )
+end
+
+function refresh(f::F, args...; kwargs...) where {F}
+    T = _infer_call_return_type(f, args, kwargs)
+    bc, cfg, digest = _resolve_call_target(f, args...; kwargs...)
+    check_entry_target(cfg, digest)
+    path = entry_path(cfg, digest)
+    result = bc.impl(bc.args...)
+    publish_atomic(tmp -> write_snapshot(tmp, digest, result), path)
+    return result::T
+end
+
+function exists(f, args...; kwargs...)
+    _, cfg, digest = _resolve_call_target(f, args...; kwargs...)
+    return exists(cfg, digest)
+end
+
+function cachepath(f, args...; kwargs...)
+    _, cfg, digest = _resolve_call_target(f, args...; kwargs...)
+    return entry_path(cfg, digest)
+end
+
+function invalidate!(f, args...; kwargs...)
+    _, cfg, digest = _resolve_call_target(f, args...; kwargs...)
+    return invalidate!(cfg, digest)
+end
+
 cache_info(f) = cache_info(resolve_cache_config(f))
 clear!(f) = clear!(resolve_cache_config(f))
