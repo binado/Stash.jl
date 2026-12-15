@@ -84,4 +84,5 @@ using Test
     end
 
     include("golden_digests.jl")
+    include("binding.jl")
 end
