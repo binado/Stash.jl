@@ -63,6 +63,12 @@ module DigestFixturesA
 
     Stash.cachekey(w::DictWrap) = w.d
 
+    struct NTWrap
+        nt::NamedTuple
+    end
+
+    Stash.cachekey(w::NTWrap) = w.nt
+
     struct CountingProjection
         calls::Base.RefValue{Int}
     end
@@ -337,6 +343,11 @@ Stash.cachekey(::Int128) = "pirated-int128"
         err_tup_complex = catch_vte((Complex(BigFloat(1.0), BigFloat(2.0)),))
         @test err_tup_complex isa Stash.ValueTypeError
         @test err_tup_complex.path == "x[1].re"
+
+        # Vector{Any} inside a NamedTuple inside a cachekey projection
+        err_deep = catch_vte(DigestFixturesA.NTWrap((items = Any[1, Any["a", (z = sin,)]],)))
+        @test err_deep isa Stash.ValueTypeError
+        @test err_deep.path == "x.<cachekey>.items[2][2].z"
     end
 
     @testset "Forbidden values with projections" begin
