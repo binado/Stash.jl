@@ -3,4 +3,83 @@ using Test
 
 @testset "Stash" begin
     @test isdefined(Stash, :Stash)
+
+    @testset "Exports and qualified symbols" begin
+        expected_exports = Set(
+            [
+                :Stash,
+                Symbol("@stash"),
+                :refresh,
+                :exists,
+                :cachepath,
+                :invalidate!,
+                :cache_info,
+                :clear!,
+            ]
+        )
+        @test Set(names(Stash)) == expected_exports
+
+        @test isdefined(Stash, :CacheInfo)
+        @test fieldnames(Stash.CacheInfo) == (:entries, :size_bytes)
+        @test fieldtypes(Stash.CacheInfo) == (Int, Int64)
+
+        @test isdefined(Stash, :cachekey)
+        @test !(:CacheInfo in names(Stash))
+        @test !(:cachekey in names(Stash))
+        @test !(:StashError in names(Stash))
+    end
+
+    @testset "Exceptions" begin
+        @test Stash.StashError <: Exception
+        @test isabstracttype(Stash.StashError)
+
+        @test Stash.ValueTypeError <: Stash.StashError
+        @test fieldnames(Stash.ValueTypeError) == (:path, :message)
+        @test fieldtypes(Stash.ValueTypeError) == (String, String)
+
+        @test Stash.StorageFormatError <: Stash.StashError
+        @test fieldnames(Stash.StorageFormatError) == (:path, :message)
+        @test fieldtypes(Stash.StorageFormatError) == (String, String)
+
+        @test Stash.DigestMismatchError <: Stash.StashError
+        @test fieldnames(Stash.DigestMismatchError) ==
+            (:check, :path, :expected, :actual)
+        @test fieldtypes(Stash.DigestMismatchError) ==
+            (Symbol, String, String, String)
+
+        vte = Stash.ValueTypeError("x.grid", "unsupported type")
+        vte_msg = sprint(showerror, vte)
+        @test occursin("x.grid", vte_msg)
+        @test occursin("unsupported type", vte_msg)
+
+        sfe = Stash.StorageFormatError("/tmp/entry.jld2", "truncated file")
+        sfe_msg = sprint(showerror, sfe)
+        @test occursin("/tmp/entry.jld2", sfe_msg)
+        @test occursin("truncated file", sfe_msg)
+
+        for check in (:checksum, :argument_digest)
+            dme = Stash.DigestMismatchError(check, "/tmp/entry.jld2", "aaaa", "bbbb")
+            dme_msg = sprint(showerror, dme)
+            @test occursin(string(check), dme_msg)
+            @test occursin("/tmp/entry.jld2", dme_msg)
+            @test occursin("aaaa", dme_msg)
+            @test occursin("bbbb", dme_msg)
+        end
+    end
+
+    @testset "Configuration validation" begin
+        cfg = Stash.validate_config(".stash", "MyMod.fit", "1")
+        @test cfg == Stash.CacheConfig(".stash", "MyMod.fit", "1")
+
+        @test_throws ArgumentError Stash.validate_config("", "ns", "1")
+        @test_throws ArgumentError Stash.validate_config(".stash", "", "1")
+        @test_throws ArgumentError Stash.validate_config(".stash", ".", "1")
+        @test_throws ArgumentError Stash.validate_config(".stash", "..", "1")
+        @test_throws ArgumentError Stash.validate_config(".stash", "a/b", "1")
+        @test_throws ArgumentError Stash.validate_config(".stash", "a\\b", "1")
+        @test_throws ArgumentError Stash.validate_config(".stash", "a\0b", "1")
+        @test_throws ArgumentError Stash.validate_config(".stash", "ns", "")
+        @test_throws ArgumentError Stash.validate_config(".stash", "ns", "..")
+        @test_throws ArgumentError Stash.validate_config(".stash", "ns", "1/2")
+    end
 end

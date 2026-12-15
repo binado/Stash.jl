@@ -9,4 +9,13 @@ planned API (`@stash`, `refresh`, `cachepath`, `invalidate!`, `cache_info`,
 """
 module Stash
 
+export @stash, refresh, exists, cachepath, invalidate!, cache_info, clear!
+
+include("errors.jl")
+include("digest.jl")
+include("entries.jl")
+
+# Placeholder declaration for export; macro expansion is implemented in T05.
+macro stash end
+
 end
