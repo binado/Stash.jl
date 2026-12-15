@@ -1,4 +1,24 @@
 # Macro expansion, configuration registration, and call binding for `@stash`.
+#
+# A definition such as `@stash f(x) = body` expands, in this order, to:
+#
+#   1. `mask`       validate `ignore` and compute the retained-argument mask;
+#   2. checks       reject conflicts with an existing declaration or method, and
+#                   compute the inline `cfg` (`nothing` if a declaration exists);
+#   3. `impl`       a gensym'd function holding the original body;
+#   4. `binder`     a gensym'd function (plus one per optional-argument arity)
+#                   that returns a `BoundCall` without running the body;
+#   5. `before`     snapshot of `f`'s existing methods;
+#   6. wrapper      the user-visible `f(x)`, which calls `stash_call`;
+#   7. `target`     a const alias of `f` handed to `stash_call` for config lookup;
+#   8. registration add the binder to the module's `BINDER_REGISTRY`, keyed by
+#                   the methods the wrapper added (the difference from `before`),
+#                   then define the `cache_config` method for inline cached methods.
+#
+# Order matters: validation must run before any method is defined so a failed
+# `@stash` leaves no partial state; `before` must be taken before the wrapper
+# exists so that registration sees only the new methods; and the registry needs
+# those methods, so it is populated after the wrapper is defined.
 
 struct BoundCall{F, R <: Tuple, A <: Tuple}
     impl::F
@@ -7,21 +27,21 @@ struct BoundCall{F, R <: Tuple, A <: Tuple}
     args::A
 end
 
-const _BINDER_LOCK = ReentrantLock()
-const _BINDER_REGISTRY = Symbol("#stash_method_binders#")
+const BINDER_LOCK = ReentrantLock()
+const BINDER_REGISTRY = Symbol("#stash_method_binders#")
 
-_stash_declared(::Any) = false
-_inline_signature(::Any) = nothing
-_has_stash_config(f) = cache_config(f) !== nothing
+stash_declared(::Any) = false
+inline_signature(::Any) = nothing
+has_stash_config(f) = cache_config(f) !== nothing
 
-function _lookup_binder(m::Method)
-    isdefined(m.module, _BINDER_REGISTRY) || return nothing
-    return lock(_BINDER_LOCK) do
-        get(getfield(m.module, _BINDER_REGISTRY), m, nothing)
+function lookup_binder(m::Method)
+    isdefined(m.module, BINDER_REGISTRY) || return nothing
+    return lock(BINDER_LOCK) do
+        get(getfield(m.module, BINDER_REGISTRY), m, nothing)
     end
 end
 
-function _wrapper_methods(f, has_keywords)
+function wrapper_methods(f, has_keywords)
     found = Set(methods(f))
     if has_keywords
         union!(found, methods(Core.kwcall, Tuple{NamedTuple, typeof(f), Vararg{Any}}))
@@ -29,9 +49,9 @@ function _wrapper_methods(f, has_keywords)
     return found
 end
 
-function _register_methods!(registry, f, before, binder, has_keywords)
-    added = setdiff(_wrapper_methods(f, has_keywords), before)
-    return lock(_BINDER_LOCK) do
+function register_methods!(registry, f, before, binder, has_keywords)
+    added = setdiff(wrapper_methods(f, has_keywords), before)
+    return lock(BINDER_LOCK) do
         for m in added
             registry[m] = binder
         end
@@ -39,7 +59,7 @@ function _register_methods!(registry, f, before, binder, has_keywords)
     end
 end
 
-function _bind_call(f::Function, args...; kwargs...)
+function bind_call(f::Function, args...; kwargs...)
     if isempty(kwargs)
         target, values = f, args
     else
@@ -48,20 +68,24 @@ function _bind_call(f::Function, args...; kwargs...)
     types = Base.typesof(values...)
     hasmethod(target, types) || throw(MethodError(target, values))
     m = which(target, types)
-    binder = _lookup_binder(m)
+    binder = lookup_binder(m)
     binder === nothing && throw(
         ArgumentError("call to $(f) does not target a @stash-cached method")
     )
     return binder(args...; kwargs...)::BoundCall
 end
 
-struct _CacheMiss end
+struct CacheMiss end
 
-@inline function _infer_return_type(f::F, ::Type{A}) where {F, A <: Tuple}
+# `Core.Compiler.return_type` is not public API, but its use here is sound: the
+# result may only over-approximate the true return type (e.g. `Any` when
+# inference gives up), and it is only used for `isa` checks and type assertions
+# on values that were actually produced, never to skip or alter computation.
+@inline function infer_return_type(f::F, ::Type{A}) where {F, A <: Tuple}
     return Core.Compiler.return_type(f, A)
 end
 
-function _is_enoent(err)
+function is_enoent(err)
     if err isa SystemError
         return err.errnum == Base.Libc.ENOENT
     elseif err isa Base.IOError
@@ -70,17 +94,17 @@ function _is_enoent(err)
     return false
 end
 
-function _try_read_entry(
+function try_read_entry(
         cfg::CacheConfig,
         path::String,
         digest::String,
         expected_type::Type,
     )
-    check_entry_target(cfg, digest) || return _CacheMiss()
+    check_entry_target(cfg, digest) || return CacheMiss()
     io = try
         open(path, "r")
     catch err
-        _is_enoent(err) && return _CacheMiss()
+        is_enoent(err) && return CacheMiss()
         rethrow()
     end
     try
@@ -90,9 +114,9 @@ function _try_read_entry(
     end
 end
 
-@inline _retained_pairs(retained::Tuple) = map(kv -> kv[1] => kv[2], retained)
+@inline retained_pairs(retained::Tuple) = map(kv -> kv[1] => kv[2], retained)
 
-function _stash_call(
+function stash_call(
         f::F,
         impl::Impl,
         signature::String,
@@ -100,11 +124,11 @@ function _stash_call(
         args::A,
     ) where {F, Impl, R <: Tuple, A <: Tuple}
     cfg = resolve_cache_config(f)
-    digest = call_digest(cfg, signature, _retained_pairs(retained))
+    digest = call_digest(cfg, signature, retained_pairs(retained))
     path = entry_path(cfg, digest)
-    T = _infer_return_type(impl, A)
-    hit = _try_read_entry(cfg, path, digest, T)
-    if hit isa _CacheMiss
+    T = infer_return_type(impl, A)
+    hit = try_read_entry(cfg, path, digest, T)
+    if hit isa CacheMiss
         result = impl(args...)
         publish_atomic(tmp -> write_snapshot(tmp, digest, result), path)
         return result
@@ -112,21 +136,21 @@ function _stash_call(
     return hit::T
 end
 
-struct _DefaultNamespace end
+struct DefaultNamespace end
 
-function _prepare_declaration(f, directory, namespace, version)
+function prepare_declaration(f, directory, namespace, version)
     f isa Function || throw(ArgumentError("@stash target must be a Function"))
-    _stash_declared(f) && throw(ArgumentError("duplicate @stash declaration for $(f)"))
-    _has_stash_config(f) && throw(
+    stash_declared(f) && throw(ArgumentError("duplicate @stash declaration for $(f)"))
+    has_stash_config(f) && throw(
         ArgumentError(
             "cannot add @stash declaration for $(f) after inline @stash method definition"
         ),
     )
-    ns = namespace isa _DefaultNamespace ? string(parentmodule(f), ".", nameof(f)) : namespace
+    ns = namespace isa DefaultNamespace ? string(parentmodule(f), ".", nameof(f)) : namespace
     return validate_config(directory, ns, version)
 end
 
-function _prepare_inline_config(
+function prepare_inline_config(
         mod::Module,
         name_sym,
         f,
@@ -137,7 +161,7 @@ function _prepare_inline_config(
     if f !== nothing && !(f isa Function)
         throw(ArgumentError("@stash target must be a Function"))
     end
-    ns = if !(namespace isa _DefaultNamespace)
+    ns = if !(namespace isa DefaultNamespace)
         namespace
     elseif f !== nothing
         string(parentmodule(f), ".", nameof(f))
@@ -147,9 +171,9 @@ function _prepare_inline_config(
     return validate_config(directory, ns, version)
 end
 
-function _check_method_allowed(f, has_shared_opts::Bool, sig_desc::String)
+function check_method_allowed(f, has_shared_opts::Bool, sig_desc::String)
     f isa Function || throw(ArgumentError("@stash target must be a Function"))
-    if _stash_declared(f)
+    if stash_declared(f)
         has_shared_opts && throw(
             ArgumentError(
                 "shared @stash options (directory, namespace, version) cannot be set on a method when a @stash declaration already exists for $(f)"
@@ -157,7 +181,7 @@ function _check_method_allowed(f, has_shared_opts::Bool, sig_desc::String)
         )
         return nothing
     end
-    previous = _inline_signature(f)
+    previous = inline_signature(f)
     if previous !== nothing && previous != sig_desc
         throw(
             ArgumentError(
@@ -168,7 +192,7 @@ function _check_method_allowed(f, has_shared_opts::Bool, sig_desc::String)
     return nothing
 end
 
-function _validate_ignore(
+function validate_ignore(
         ignore,
         declared_names::Tuple{Vararg{Symbol}},
         all_names::Tuple{Vararg{Symbol}},
@@ -184,16 +208,16 @@ function _validate_ignore(
     return map(name -> name === Symbol("") || !(name in ignore), all_names)
 end
 
-@inline _filter_retained(::Tuple{}, ::Tuple{}) = ()
-@inline function _filter_retained(
+@inline filter_retained(::Tuple{}, ::Tuple{}) = ()
+@inline function filter_retained(
         mask::Tuple{Bool, Vararg{Bool}},
         pairs::Tuple{Any, Vararg{Any}},
     )
-    rest = _filter_retained(Base.tail(mask), Base.tail(pairs))
+    rest = filter_retained(Base.tail(mask), Base.tail(pairs))
     return first(mask) ? (first(pairs), rest...) : rest
 end
 
-function _parse_stash_options(raw_opts)
+function parse_stash_options(raw_opts)
     opts = Dict{Symbol, Any}()
     allowed = (:directory, :namespace, :version, :ignore)
     for item in raw_opts
@@ -208,21 +232,21 @@ function _parse_stash_options(raw_opts)
     return opts
 end
 
-function _strip_linenums(ex)
+function strip_linenums(ex)
     ex isa Expr || return ex
     new_args = Any[]
     for a in ex.args
         a isa LineNumberNode && continue
-        push!(new_args, _strip_linenums(a))
+        push!(new_args, strip_linenums(a))
     end
     return Expr(ex.head, new_args...)
 end
 
-function _is_vararg_type(tex)
+function is_vararg_type(tex)
     tex === :Vararg && return true
     tex isa Expr || return false
     if tex.head === :curly && !isempty(tex.args)
-        return _is_vararg_type(tex.args[1])
+        return is_vararg_type(tex.args[1])
     end
     if tex.head === :. && length(tex.args) == 2 && tex.args[1] === :Base && tex.args[2] == QuoteNode(:Vararg)
         return true
@@ -230,103 +254,110 @@ function _is_vararg_type(tex)
     return false
 end
 
-function _parse_pos_param(arg, anon_counter::Ref{Int})
+# One parsed parameter of a `@stash` method definition. `name` is `nothing` for
+# anonymous parameters (`::T`); `var` is the symbol used in generated code (a
+# gensym for anonymous parameters). A comment, not a docstring: Documenter
+# requires every docstring to appear in the manual, and this type is internal.
+struct ParamSpec
+    name::Union{Symbol, Nothing}
+    var::Symbol
+    type::Any
+    default::Any
+    has_default::Bool
+    variadic::Bool
+end
+
+ParamSpec(name, var, type = nothing; variadic::Bool = false) =
+    ParamSpec(name, var, type, nothing, false, variadic)
+
+with_default(p::ParamSpec, default) =
+    ParamSpec(p.name, p.var, p.type, default, true, false)
+
+function parse_pos_param(arg, anon_counter::Ref{Int})
     if arg isa Symbol
-        return (name = arg, var = arg, type = nothing, default = nothing, has_default = false, variadic = false)
+        return ParamSpec(arg, arg)
     elseif arg isa Expr && arg.head === :kw && length(arg.args) == 2
-        inner = _parse_pos_param(arg.args[1], anon_counter)
+        inner = parse_pos_param(arg.args[1], anon_counter)
         inner.variadic && throw(ArgumentError("variadic parameter cannot have a default value"))
-        return (
-            name = inner.name,
-            var = inner.var,
-            type = inner.type,
-            default = arg.args[2],
-            has_default = true,
-            variadic = false,
-        )
+        return with_default(inner, arg.args[2])
     elseif arg isa Expr && arg.head === :(::)
         if length(arg.args) == 1
             tex = arg.args[1]
-            _is_vararg_type(tex) && throw(ArgumentError("typed varargs are not supported by @stash"))
+            is_vararg_type(tex) && throw(ArgumentError("typed varargs are not supported by @stash"))
             anon_counter[] += 1
-            var = gensym(Symbol("arg#", anon_counter[]))
-            return (name = nothing, var = var, type = tex, default = nothing, has_default = false, variadic = false)
+            return ParamSpec(nothing, gensym(Symbol("arg#", anon_counter[])), tex)
         elseif length(arg.args) == 2
             lhs, tex = arg.args[1], arg.args[2]
-            _is_vararg_type(tex) && throw(ArgumentError("typed varargs are not supported by @stash"))
+            is_vararg_type(tex) && throw(ArgumentError("typed varargs are not supported by @stash"))
             lhs isa Symbol || throw(ArgumentError("argument destructuring is not supported by @stash"))
-            return (name = lhs, var = lhs, type = tex, default = nothing, has_default = false, variadic = false)
+            return ParamSpec(lhs, lhs, tex)
         end
     elseif arg isa Expr && arg.head === :(...) && length(arg.args) == 1
         inner = arg.args[1]
         inner isa Symbol || throw(ArgumentError("typed varargs are not supported by @stash"))
-        return (name = inner, var = inner, type = nothing, default = nothing, has_default = false, variadic = true)
+        return ParamSpec(inner, inner; variadic = true)
     end
     throw(ArgumentError("unsupported positional parameter in @stash: $(arg)"))
 end
 
-function _parse_kw_param(kw)
+function parse_kw_param(kw)
     if kw isa Symbol
-        return (name = kw, var = kw, type = nothing, default = nothing, has_default = false, variadic = false)
+        return ParamSpec(kw, kw)
     elseif kw isa Expr && kw.head === :kw && length(kw.args) == 2
-        inner = _parse_kw_param(kw.args[1])
+        inner = parse_kw_param(kw.args[1])
         inner.variadic && throw(ArgumentError("variadic keyword parameter cannot have a default value"))
-        return (
-            name = inner.name,
-            var = inner.var,
-            type = inner.type,
-            default = kw.args[2],
-            has_default = true,
-            variadic = false,
-        )
+        return with_default(inner, kw.args[2])
     elseif kw isa Expr && kw.head === :(::) && length(kw.args) == 2
         lhs, tex = kw.args[1], kw.args[2]
         lhs isa Symbol || throw(ArgumentError("unsupported keyword parameter in @stash: $(kw)"))
-        return (name = lhs, var = lhs, type = tex, default = nothing, has_default = false, variadic = false)
+        return ParamSpec(lhs, lhs, tex)
     elseif kw isa Expr && kw.head === :(...) && length(kw.args) == 1
         inner = kw.args[1]
         inner isa Symbol || throw(ArgumentError("unsupported variadic keyword parameter in @stash: $(kw)"))
-        return (name = inner, var = inner, type = nothing, default = nothing, has_default = false, variadic = true)
+        return ParamSpec(inner, inner; variadic = true)
     end
     throw(ArgumentError("unsupported keyword parameter in @stash: $(kw)"))
 end
 
-function _param_wrapper_expr(p)
+function param_wrapper_expr(p::ParamSpec)
     p.variadic && return Expr(:..., p.var)
     base = p.type === nothing ? p.var : Expr(:(::), p.var, p.type)
     return p.has_default ? Expr(:kw, base, p.default) : base
 end
 
-function _param_impl_expr(p)
+function param_impl_expr(p::ParamSpec)
     return p.type === nothing ? p.var : Expr(:(::), p.var, p.type)
 end
 
-function _collect_symbols!(symbols, ex)
+# Positional parameter as it appears in the binder: variadics keep their `...`.
+param_binder_expr(p::ParamSpec) = p.variadic ? Expr(:..., p.var) : param_impl_expr(p)
+
+function collect_symbols!(symbols, ex)
     if ex isa Symbol
         push!(symbols, ex)
     elseif ex isa Expr && ex.head !== :quote
         for arg in ex.args
-            _collect_symbols!(symbols, arg)
+            collect_symbols!(symbols, arg)
         end
     end
     return symbols
 end
 
-_syntax_symbols(exprs) = foldl(_collect_symbols!, exprs; init = Set{Symbol}())
+syntax_symbols(exprs) = foldl(collect_symbols!, exprs; init = Set{Symbol}())
 
-function _forwarder_typevars(passed, whereparams)
-    used = _syntax_symbols(passed)
+function forwarder_typevars(passed, whereparams)
+    used = syntax_symbols(passed)
     params = []
     for (i, param) in enumerate(whereparams)
         name = param isa Symbol ? param : param.head === :comparison ? param.args[3] : param.args[1]
-        if name in used || name in _syntax_symbols(@view whereparams[(i + 1):end])
+        if name in used || name in syntax_symbols(@view whereparams[(i + 1):end])
             push!(params, param)
         end
     end
     return params
 end
 
-function _optional_binders(binder, target, pos_specs, whereparams)
+function optional_binders(binder, target, pos_specs, whereparams)
     bindings = Expr[]
     optional = findall(p -> p.has_default, pos_specs)
     isempty(optional) && return bindings
@@ -336,19 +367,19 @@ function _optional_binders(binder, target, pos_specs, whereparams)
         defaults = [p.default for p in absent]
         # Match Julia's optional-positional-defs lowering. It forwards all
         # remaining defaults unless one mentions an omitted argument's syntax.
-        absent_args = _param_impl_expr.(absent)
-        if !isdisjoint(_syntax_symbols(defaults), _syntax_symbols(absent_args))
+        absent_args = param_impl_expr.(absent)
+        if !isdisjoint(syntax_symbols(defaults), syntax_symbols(absent_args))
             defaults = defaults[1:1]
         end
 
         kwargs = gensym(:kwargs)
-        args = _param_impl_expr.(passed)
+        args = param_impl_expr.(passed)
         sig = Expr(:call, binder, Expr(:parameters, Expr(:..., kwargs)), args...)
-        typevars = _forwarder_typevars(args, whereparams)
+        typevars = forwarder_typevars(args, whereparams)
         isempty(typevars) || (sig = Expr(:where, sig, typevars...))
         body = Expr(
             :call,
-            GlobalRef(Stash, :_bind_call),
+            GlobalRef(Stash, :bind_call),
             Expr(:parameters, Expr(:..., kwargs)),
             target,
             (p.var for p in passed)...,
@@ -359,251 +390,257 @@ function _optional_binders(binder, target, pos_specs, whereparams)
     return bindings
 end
 
-function _canonical_signature(pos_specs, whereparams)
+function canonical_signature(pos_specs, whereparams)
     pos_strs = String[]
     for p in pos_specs
-        tstr = p.type === nothing ? "Any" : string(_strip_linenums(p.type))
+        tstr = p.type === nothing ? "Any" : string(strip_linenums(p.type))
         push!(pos_strs, p.variadic ? string(tstr, "...") : tstr)
     end
     sig = string("(", join(pos_strs, ", "), ")")
     if !isempty(whereparams)
-        wstrs = [string(_strip_linenums(w)) for w in whereparams]
+        wstrs = [string(strip_linenums(w)) for w in whereparams]
         sig = string(sig, " where {", join(wstrs, ", "), "}")
     end
     return sig
 end
 
-function _is_valid_func_name(name)
+function is_valid_func_name(name)
     return name isa Symbol || (name isa Expr && name.head === :.)
 end
 
-function _expand_declaration(opts, name, mod::Module)
+function expand_declaration(opts, name, mod::Module)
     haskey(opts, :ignore) && throw(ArgumentError("@stash declaration does not accept `ignore`"))
     name isa Symbol || throw(ArgumentError("invalid @stash declaration name: $(name)"))
 
     dir_expr = get(opts, :directory, ".stash")
     ver_expr = get(opts, :version, "1")
-    ns_expr = get(opts, :namespace, Expr(:call, GlobalRef(Stash, :_DefaultNamespace)))
+    ns_expr = get(opts, :namespace, Expr(:call, GlobalRef(Stash, :DefaultNamespace)))
     cfg_sym = gensym(:stash_cfg)
 
     return quote
         function $(esc(name)) end
-        local $(esc(cfg_sym)) = $(GlobalRef(Stash, :_prepare_declaration))(
+        local $(esc(cfg_sym)) = $(GlobalRef(Stash, :prepare_declaration))(
             $(esc(name)),
             $(esc(dir_expr)),
             $(esc(ns_expr)),
             $(esc(ver_expr)),
         )
         $(GlobalRef(Stash, :cache_config))(::typeof($(esc(name)))) = $(esc(cfg_sym))
-        $(GlobalRef(Stash, :_stash_declared))(::typeof($(esc(name)))) = true
+        $(GlobalRef(Stash, :stash_declared))(::typeof($(esc(name)))) = true
         $(esc(name))
     end
 end
 
-function _expand_definition(opts, def, mod::Module)
+# Assemble a `function` definition expression with MacroTools' `combinedef`.
+function definition_expr(name, args, body, whereparams; kwargs = nothing, rtype = nothing)
+    d = Dict{Symbol, Any}(:head => :function, :name => name, :args => args, :body => body)
+    kwargs === nothing || (d[:kwargs] = kwargs)
+    isempty(whereparams) || (d[:whereparams] = whereparams)
+    rtype === nothing || (d[:rtype] = rtype)
+    return combinedef(d)
+end
+
+# Tuples of `(name, value)` pairs that feed the cache key, and of the bound
+# argument values, in declaration order (positionals first, then keywords).
+function retained_exprs(pos_specs, kw_specs)
+    pair_exprs = Any[]
+    bound_exprs = Any[]
+    for p in pos_specs
+        nsym = p.name === nothing ? Symbol("") : p.name
+        push!(pair_exprs, :(($(QuoteNode(nsym)), $(p.var))))
+        push!(bound_exprs, p.var)
+    end
+    for p in kw_specs
+        val_expr = p.variadic ? :(Base.NamedTuple($(p.var))) : p.var
+        push!(pair_exprs, :(($(QuoteNode(p.name)), $(val_expr))))
+        push!(bound_exprs, p.var)
+    end
+    return Expr(:tuple, pair_exprs...), Expr(:tuple, bound_exprs...)
+end
+
+# `local ret = filter_retained(mask, retained)`, shared by binder and wrapper bodies.
+function retained_binding_expr(syms, retained_tuple_expr)
+    return :(
+        local $(syms.ret) = $(GlobalRef(Stash, :filter_retained))(
+            $(syms.mask),
+            $(retained_tuple_expr),
+        )
+    )
+end
+
+function impl_definition_expr(def, all_specs, whereparams, syms)
+    impl_args = Any[param_impl_expr(p) for p in all_specs]
+    rtype = get(def, :rtype, nothing)
+    return esc(definition_expr(syms.impl, impl_args, def[:body], whereparams; rtype))
+end
+
+function binder_definition_expr(pos_specs, kw_specs, whereparams, syms, sig_desc, retained_tuple_expr, bound_tuple_expr)
+    body = quote
+        $(retained_binding_expr(syms, retained_tuple_expr))
+        return $(GlobalRef(Stash, :BoundCall))(
+            $(syms.impl),
+            $(sig_desc),
+            $(syms.ret),
+            $(bound_tuple_expr),
+        )
+    end
+    kwargs = Any[param_wrapper_expr(p) for p in kw_specs]
+    args = Any[param_binder_expr(p) for p in pos_specs]
+    return esc(definition_expr(syms.binder, args, body, whereparams; kwargs))
+end
+
+function wrapper_definition_expr(name, pos_specs, kw_specs, whereparams, syms, sig_desc, retained_tuple_expr, bound_tuple_expr)
+    body = quote
+        $(retained_binding_expr(syms, retained_tuple_expr))
+        return $(GlobalRef(Stash, :stash_call))(
+            $(syms.target),
+            $(syms.impl),
+            $(sig_desc),
+            $(syms.ret),
+            $(bound_tuple_expr),
+        )
+    end
+    args = Any[param_wrapper_expr(p) for p in pos_specs]
+    kwargs = Any[param_wrapper_expr(p) for p in kw_specs]
+    return esc(definition_expr(name, args, body, whereparams; kwargs))
+end
+
+# Reject methods that conflict with an existing declaration or cached method.
+function check_allowed_expr(name, mod, has_shared_opts, sig_desc)
+    check = quote
+        $(GlobalRef(Stash, :check_method_allowed))(
+            $(esc(name)),
+            $(has_shared_opts),
+            $(sig_desc),
+        )
+    end
+    name isa Symbol || return check
+    return quote
+        if Base.isdefined($(mod), $(QuoteNode(name)))
+            $check
+        end
+    end
+end
+
+# Validate and compute the inline configuration, unless a `@stash` declaration
+# for the function already supplies it (then the result is `nothing`).
+function precheck_config_expr(name, mod, opts, syms)
+    dir_expr = get(opts, :directory, ".stash")
+    ver_expr = get(opts, :version, "1")
+    ns_expr = get(opts, :namespace, Expr(:call, GlobalRef(Stash, :DefaultNamespace)))
+    prepare(target) = :(
+        $(GlobalRef(Stash, :prepare_inline_config))(
+            $(mod),
+            $(QuoteNode(name)),
+            $target,
+            $(esc(dir_expr)),
+            $(esc(ns_expr)),
+            $(esc(ver_expr)),
+        )
+    )
+    if name isa Symbol
+        return quote
+            local $(esc(syms.cfg)) = if !Base.isdefined($(mod), $(QuoteNode(name))) || !$(GlobalRef(Stash, :stash_declared))($(esc(name)))
+                $(prepare(:(Base.isdefined($(mod), $(QuoteNode(name))) ? $(esc(name)) : nothing)))
+            else
+                nothing
+            end
+        end
+    end
+    return quote
+        local $(esc(syms.cfg)) = if !$(GlobalRef(Stash, :stash_declared))($(esc(name)))
+            $(prepare(esc(name)))
+        else
+            nothing
+        end
+    end
+end
+
+# Snapshot of the function's methods before the wrapper is defined, so that
+# registration can tell which methods the wrapper added.
+function methods_before_expr(name, mod, has_keywords)
+    snapshot = :($(GlobalRef(Stash, :wrapper_methods))($(esc(name)), $(has_keywords)))
+    name isa Symbol || return snapshot
+    return :(Base.isdefined($(mod), $(QuoteNode(name))) ? $(snapshot) : Set{Method}())
+end
+
+# Register the binder for the wrapper's methods in the module's registry and,
+# for inline definitions, install the cache configuration.
+function registration_expr(name, mod, syms, sig_desc, has_keywords)
+    registry = esc(BINDER_REGISTRY)
+    return quote
+        if !Base.isdefined($(mod), $(QuoteNode(BINDER_REGISTRY)))
+            const $(registry) = IdDict{Method, Function}()
+        end
+        $(GlobalRef(Stash, :register_methods!))(
+            $(registry),
+            $(esc(name)),
+            $(esc(syms.before)),
+            $(esc(syms.binder)),
+            $(has_keywords),
+        )
+        if $(esc(syms.cfg)) !== nothing
+            $(GlobalRef(Stash, :cache_config))(::typeof($(esc(name)))) = $(esc(syms.cfg))
+            $(GlobalRef(Stash, :inline_signature))(::typeof($(esc(name)))) = $(sig_desc)
+        end
+    end
+end
+
+function expand_definition(opts, def, mod::Module)
     haskey(def, :name) || throw(ArgumentError("anonymous functions are not supported by @stash"))
     name = def[:name]
-    _is_valid_func_name(name) || throw(ArgumentError("unsupported function name in @stash: $(name)"))
+    is_valid_func_name(name) || throw(ArgumentError("unsupported function name in @stash: $(name)"))
 
-    raw_args = get(def, :args, Any[])
-    raw_kwargs = get(def, :kwargs, Any[])
     whereparams = get(def, :whereparams, Any[])
-    has_rtype = haskey(def, :rtype)
-
     anon_counter = Ref(0)
     pos_specs = [
-        _parse_pos_param(
+        parse_pos_param(
             a isa Expr && a.head === :kw ? Expr(:kw, a.args[1], macroexpand(mod, a.args[2])) : a,
             anon_counter,
-        ) for a in raw_args
+        ) for a in get(def, :args, Any[])
     ]
-    kw_specs = [_parse_kw_param(k) for k in raw_kwargs]
+    kw_specs = [parse_kw_param(k) for k in get(def, :kwargs, Any[])]
     all_specs = vcat(pos_specs, kw_specs)
 
     declared_names = Tuple(p.name for p in all_specs if p.name !== nothing)
     all_names = Tuple(p.name === nothing ? Symbol("") : p.name for p in all_specs)
-    sig_desc = _canonical_signature(pos_specs, whereparams)
-
-    wrapper_args = Any[_param_wrapper_expr(p) for p in pos_specs]
-    wrapper_kwargs = Any[_param_wrapper_expr(p) for p in kw_specs]
-    impl_args = Any[_param_impl_expr(p) for p in all_specs]
-
-    retained_pair_exprs = Any[]
-    bound_arg_exprs = Any[]
-    for p in pos_specs
-        nsym = p.name === nothing ? Symbol("") : p.name
-        push!(retained_pair_exprs, :(($(QuoteNode(nsym)), $(p.var))))
-        push!(bound_arg_exprs, p.var)
-    end
-    for p in kw_specs
-        val_expr = p.variadic ? :(Base.NamedTuple($(p.var))) : p.var
-        push!(retained_pair_exprs, :(($(QuoteNode(p.name)), $(val_expr))))
-        push!(bound_arg_exprs, p.var)
-    end
-    retained_tuple_expr = Expr(:tuple, retained_pair_exprs...)
-    bound_tuple_expr = Expr(:tuple, bound_arg_exprs...)
-
-    impl_sym = gensym(:stash_impl)
-    binder_sym = gensym(:stash_binder)
-    target_sym = gensym(:stash_target)
-    mask_sym = gensym(:stash_mask)
-    before_sym = gensym(:stash_before)
-    cfg_sym = gensym(:stash_cfg)
-    ret_sym = gensym(:stash_ret)
-
-    impl_def = Dict{Symbol, Any}(
-        :head => :function,
-        :name => impl_sym,
-        :args => impl_args,
-        :body => def[:body],
-    )
-    !isempty(whereparams) && (impl_def[:whereparams] = whereparams)
-    has_rtype && (impl_def[:rtype] = def[:rtype])
-    impl_expr = esc(combinedef(impl_def))
-
-    binder_body = quote
-        local $(ret_sym) = $(GlobalRef(Stash, :_filter_retained))(
-            $(mask_sym),
-            $(retained_tuple_expr),
-        )
-        return $(GlobalRef(Stash, :BoundCall))(
-            $(impl_sym),
-            $(sig_desc),
-            $(ret_sym),
-            $(bound_tuple_expr),
-        )
-    end
-    binder_def = Dict{Symbol, Any}(
-        :head => :function,
-        :name => binder_sym,
-        :args => Any[p.variadic ? Expr(:..., p.var) : _param_impl_expr(p) for p in pos_specs],
-        :kwargs => wrapper_kwargs,
-        :body => binder_body,
-    )
-    !isempty(whereparams) && (binder_def[:whereparams] = whereparams)
-    binder_expr = esc(combinedef(binder_def))
-    optional_binders = map(esc, _optional_binders(binder_sym, target_sym, pos_specs, whereparams))
-
-    wrapper_body = quote
-        local $(ret_sym) = $(GlobalRef(Stash, :_filter_retained))(
-            $(mask_sym),
-            $(retained_tuple_expr),
-        )
-        return $(GlobalRef(Stash, :_stash_call))(
-            $(target_sym),
-            $(impl_sym),
-            $(sig_desc),
-            $(ret_sym),
-            $(bound_tuple_expr),
-        )
-    end
-    wrapper_def = Dict{Symbol, Any}(
-        :head => :function,
-        :name => name,
-        :args => wrapper_args,
-        :kwargs => wrapper_kwargs,
-        :body => wrapper_body,
-    )
-    !isempty(whereparams) && (wrapper_def[:whereparams] = whereparams)
-    wrapper_expr = esc(combinedef(wrapper_def))
-
+    sig_desc = canonical_signature(pos_specs, whereparams)
+    has_keywords = !isempty(kw_specs)
     has_shared_opts =
         haskey(opts, :directory) || haskey(opts, :namespace) || haskey(opts, :version)
-    dir_expr = get(opts, :directory, ".stash")
-    ver_expr = get(opts, :version, "1")
-    ns_expr = get(opts, :namespace, Expr(:call, GlobalRef(Stash, :_DefaultNamespace)))
-    ignore_expr = get(opts, :ignore, ())
 
-    is_sym_name = name isa Symbol
-    check_allowed_expr = if is_sym_name
-        quote
-            if Base.isdefined($(mod), $(QuoteNode(name)))
-                $(GlobalRef(Stash, :_check_method_allowed))(
-                    $(esc(name)),
-                    $(has_shared_opts),
-                    $(sig_desc),
-                )
-            end
-        end
-    else
-        quote
-            $(GlobalRef(Stash, :_check_method_allowed))(
-                $(esc(name)),
-                $(has_shared_opts),
-                $(sig_desc),
-            )
-        end
-    end
+    syms = (
+        impl = gensym(:stash_impl),
+        binder = gensym(:stash_binder),
+        target = gensym(:stash_target),
+        mask = gensym(:stash_mask),
+        before = gensym(:stash_before),
+        cfg = gensym(:stash_cfg),
+        ret = gensym(:stash_ret),
+    )
+    retained_tuple, bound_tuple = retained_exprs(pos_specs, kw_specs)
 
-    precheck_config_expr = if is_sym_name
-        quote
-            local $(esc(cfg_sym)) = if !Base.isdefined($(mod), $(QuoteNode(name))) || !$(GlobalRef(Stash, :_stash_declared))($(esc(name)))
-                $(GlobalRef(Stash, :_prepare_inline_config))(
-                    $(mod),
-                    $(QuoteNode(name)),
-                    Base.isdefined($(mod), $(QuoteNode(name))) ? $(esc(name)) : nothing,
-                    $(esc(dir_expr)),
-                    $(esc(ns_expr)),
-                    $(esc(ver_expr)),
-                )
-            else
-                nothing
-            end
-        end
-    else
-        quote
-            local $(esc(cfg_sym)) = if !$(GlobalRef(Stash, :_stash_declared))($(esc(name)))
-                $(GlobalRef(Stash, :_prepare_inline_config))(
-                    $(mod),
-                    $(QuoteNode(name)),
-                    $(esc(name)),
-                    $(esc(dir_expr)),
-                    $(esc(ns_expr)),
-                    $(esc(ver_expr)),
-                )
-            else
-                nothing
-            end
-        end
-    end
-
-    has_keywords = !isempty(kw_specs)
-    snapshot = :($(GlobalRef(Stash, :_wrapper_methods))($(esc(name)), $(has_keywords)))
-    before_expr = if is_sym_name
-        :(Base.isdefined($(mod), $(QuoteNode(name))) ? $(snapshot) : Set{Method}())
-    else
-        snapshot
-    end
-    registry = esc(_BINDER_REGISTRY)
-
-    return quote
-        local $(esc(mask_sym)) = $(GlobalRef(Stash, :_validate_ignore))(
-            $(esc(ignore_expr)),
+    mask_expr = :(
+        local $(esc(syms.mask)) = $(GlobalRef(Stash, :validate_ignore))(
+            $(esc(get(opts, :ignore, ()))),
             $(QuoteNode(declared_names)),
             $(QuoteNode(all_names)),
         )
-        $(check_allowed_expr)
-        $(precheck_config_expr)
-        $(impl_expr)
-        $(binder_expr)
-        $(optional_binders...)
-        local $(esc(before_sym)) = $(before_expr)
-        $(wrapper_expr)
-        const $(esc(target_sym)) = $(esc(name))
-        if !Base.isdefined($(mod), $(QuoteNode(_BINDER_REGISTRY)))
-            const $(registry) = IdDict{Method, Function}()
-        end
-        $(GlobalRef(Stash, :_register_methods!))(
-            $(registry),
-            $(esc(name)),
-            $(esc(before_sym)),
-            $(esc(binder_sym)),
-            $(has_keywords),
-        )
-        if $(esc(cfg_sym)) !== nothing
-            $(GlobalRef(Stash, :cache_config))(::typeof($(esc(name)))) = $(esc(cfg_sym))
-            $(GlobalRef(Stash, :_inline_signature))(::typeof($(esc(name)))) = $(sig_desc)
-        end
+    )
+    optional = map(esc, optional_binders(syms.binder, syms.target, pos_specs, whereparams))
+
+    # Statement order matters; see the overview at the top of this file.
+    return quote
+        $(mask_expr)
+        $(check_allowed_expr(name, mod, has_shared_opts, sig_desc))
+        $(precheck_config_expr(name, mod, opts, syms))
+        $(impl_definition_expr(def, all_specs, whereparams, syms))
+        $(binder_definition_expr(pos_specs, kw_specs, whereparams, syms, sig_desc, retained_tuple, bound_tuple))
+        $(optional...)
+        local $(esc(syms.before)) = $(methods_before_expr(name, mod, has_keywords))
+        $(wrapper_definition_expr(name, pos_specs, kw_specs, whereparams, syms, sig_desc, retained_tuple, bound_tuple))
+        const $(esc(syms.target)) = $(esc(name))
+        $(registration_expr(name, mod, syms, sig_desc, has_keywords))
         $(esc(name))
     end
 end
@@ -641,7 +678,7 @@ atomic JLD2 snapshots.
 macro stash(args...)
     isempty(args) && throw(ArgumentError("@stash requires a function declaration or definition"))
     expr = args[end]
-    opts = _parse_stash_options(args[1:(end - 1)])
+    opts = parse_stash_options(args[1:(end - 1)])
 
     def = try
         splitdef(expr)
@@ -650,9 +687,9 @@ macro stash(args...)
     end
 
     if !haskey(def, :args) && !haskey(def, :body)
-        return _expand_declaration(opts, def[:name], __module__)
+        return expand_declaration(opts, def[:name], __module__)
     end
-    return _expand_definition(opts, def, __module__)
+    return expand_definition(opts, def, __module__)
 end
 
 """
