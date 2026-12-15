@@ -88,4 +88,5 @@ using Test
     include("atomic.jl")
     include("storage.jl")
     include("digest.jl")
+    include("management.jl")
 end
