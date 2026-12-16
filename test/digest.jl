@@ -98,7 +98,7 @@ end
 Stash.cachekey(::Int128) = "pirated-int128"
 
 @testset "Collections and cachekey projections" begin
-    digest_of(v) = Stash.call_digest("ns", "1", "f(x)", (x = v,))
+    digest_of(v) = Stash.call_digest(Stash.CacheConfig(".stash", "ns", "1"), "f(x)", ((:x, v),))
 
     function catch_vte(v)
         return try

@@ -21,16 +21,16 @@ using Stash
 end
 
 x = [1.0, 2.0]
-simulate(x)                         # compute and publish on a miss
-simulate(x; workers = 8, seed = 42) # hit: same entry (`:workers` is ignored)
-load(simulate, x; seed = 42)        # read the cached result or throw Stash.CacheMissError
-@from_cache simulate(x; seed = 42)   # same read using ordinary call syntax
-refresh(simulate, x)                # recompute and atomically replace on success
-exists(simulate, x)                 # Bool, presence only (does not read contents)
-cachepath(simulate, x)              # metadata.json path without touching disk
-invalidate!(simulate, x)            # Bool, true if removed
-cache_info(simulate)                # Stash.CacheInfo(entries, size_bytes)
-clear!(simulate)                    # remove all entries for the current version
+simulate(x)                             # compute and publish on a miss
+simulate(x; workers = 8, seed = 42)     # hit: same entry (`:workers` is ignored)
+Stash.load(simulate, x; seed = 42)      # read the cached result or throw Stash.CacheMissError
+@from_cache simulate(x; seed = 42)      # same read using ordinary call syntax
+Stash.refresh(simulate, x)              # recompute and atomically replace on success
+Stash.exists(simulate, x)               # Bool, presence only (does not read contents)
+Stash.cachepath(simulate, x)            # metadata.json path without touching disk
+Stash.invalidate!(simulate, x)          # Bool, true if removed
+Stash.cache_info(simulate)              # Stash.CacheInfo(entries, size_bytes)
+Stash.clear!(simulate)                  # remove all entries for the current version
 ```
 
 ## Read a result without computing it
@@ -38,12 +38,12 @@ clear!(simulate)                    # remove all entries for the current version
 Prefix a call with `@from_cache` to require an existing result. For example,
 `result = @from_cache simulate(x; seed = 42)` leaves the call itself unchanged.
 
-Use `load(simulate, x; seed = 42)` in a notebook that consumes results from
+Use `Stash.load(simulate, x; seed = 42)` in a notebook that consumes results from
 another session. Both sessions must use the same cache directory, namespace,
 version, method signature and retained arguments. In Pluto, choose an explicit
 namespace and an absolute directory shared by both notebooks.
 
-Like a normal call, `load` evaluates argument defaults and validates the stored
+Like a normal call, `Stash.load` evaluates argument defaults and validates the stored
 result. It never runs the cached body or writes a new entry. A missing entry
 raises `Stash.CacheMissError`. A cached `nothing` is a successful read.
 Corruption and restoration errors propagate, so catch only `Stash.CacheMissError`
@@ -61,14 +61,14 @@ using Stash
 
 @stash ignore=(:verbose,) fit(x::Vector; verbose = false) = sum(x)
 @stash fit(x::Matrix) = sum(x; dims = 1)
-fit(x::Number) = x                  # ordinary uncached method
+fit(x::Number) = x                      # ordinary uncached method
 
-cache_info(fit)                     # counts both cached methods in version "2"
-clear!(fit)                         # clears both cached methods in version "2"
+Stash.cache_info(fit)                   # counts both cached methods in version "2"
+Stash.clear!(fit)                       # clears both cached methods in version "2"
 ```
 
 Uncached overloads dispatch normally without caching, and calling a cache
-operation (`load`, `refresh`, `exists`, `cachepath`, `invalidate!`) on an uncached
+operation (`Stash.load`, `Stash.refresh`, `Stash.exists`, `Stash.cachepath`, `Stash.invalidate!`) on an uncached
 method raises `ArgumentError`.
 
 ## Configuration options
@@ -84,6 +84,27 @@ Use nonempty strings for `namespace` and `version`. Dotted names such as
 `analysis.fit` are valid. The exact names `.` and `..` are reserved, and neither
 option may contain `/`, `\` or a NUL byte.
 
+A relative directory is resolved against the current working directory each time
+you use the cache. Set an absolute directory to share entries between sessions
+launched from different places.
+
+## Use value semantics
+
+Stash keys supported arguments by value. For example, two separately allocated
+vectors with equal contents can share an entry. A cached method's result must
+depend only on the values represented in the key. Object identity, sharing or
+aliasing between arguments, and properties omitted from a custom key projection
+must not affect the result. A return value read from disk may be a different
+object and may no longer alias the current arguments.
+
+A cache hit skips the method body. Cache only functions whose callers can do
+without effects such as mutating arguments, consuming random state, writing to
+disk, or printing progress. For reproducible random computations, pass a seed
+as an ordinary argument and construct the random number generator inside the
+cached function. Use `ignore` only for parameters that cannot change the
+result, such as a worker count when the computation is independent of execution
+order.
+
 ## Custom key projections (`Stash.cachekey`)
 
 Built-in types (primitives, strings, symbols, tuples, named tuples, vectors,
@@ -96,6 +117,11 @@ Stash hashes all NaNs of the same floating-point type identically, including
 those in arrays. Only cache functions whose results are independent of NaN
 signs and payloads. For example, `signbit(NaN)` and `signbit(-NaN)` differ
 even though the two inputs share a cache key.
+
+Functions, random number generators, and array views are unsupported as
+built-in keys. Keys include type names as shown by Julia and the defining module
+path for custom key types. A change in type printing or module name can cause
+cache misses across sessions.
 
 For a user-defined struct, define `Stash.cachekey` to return a supported value.
 
@@ -115,8 +141,8 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
   `<directory>/<namespace>/<version>/<64-hex-sha256>/`. The `metadata.json`
   sidecar identifies the current JLD2 payload and stores its checksum and the
   entry metadata. The payload contains only the `result` dataset and opens
-  directly with JLD2. `cachepath` returns the path to `metadata.json`.
-  `invalidate!` and `clear!` remove whole digest directories, which are reserved
+  directly with JLD2. `Stash.cachepath` returns the path to `metadata.json`.
+  `Stash.invalidate!` and `Stash.clear!` remove whole digest directories, which are reserved
   for Stash files.
 - **Manual versioning:** You own invalidation. Bump `version` whenever the
   function body, its dependencies, external data, `Stash.cachekey` projections,
@@ -126,7 +152,7 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
   good entries. Stash checks the metadata and payload before restoring the
   result. A `@stash` call recomputes and replaces an intact entry whose result
   type cannot be rebuilt or no longer matches the inferred return type.
-  `load` and `@from_cache` throw for those entries.
+  `Stash.load` and `@from_cache` throw for those entries.
 - **Restoration:** Load the packages defining your result types before reading
   entries. If a restoration hook fails, Stash propagates the error, even when
   the hook tried to open a missing file.
@@ -140,7 +166,7 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
 
 All Stash-specific errors subtype `Stash.StashError`:
 
-- `Stash.CacheMissError`: `load` found no entry. Its `path` field identifies the expected `metadata.json`.
+- `Stash.CacheMissError`: `Stash.load` found no entry. Its `path` field identifies the expected `metadata.json`.
 - `Stash.ValueTypeError`: unsupported argument, `Stash.cachekey` cycle/projection,
   or forbidden top-level return value (`Function`, `Ptr`, `IO`, `Task`, `Module`).
 - `Stash.StorageFormatError`: unsafe path (e.g. symlink), malformed/truncated

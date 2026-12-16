@@ -1,6 +1,7 @@
 using Aqua
 using JET
 using Stash
+using Stash: load, refresh, exists, cachepath, invalidate!, cache_info, clear!
 using Test
 
 @testset "Stash" begin
@@ -9,6 +10,13 @@ using Test
     @testset "Exports and qualified symbols" begin
         public_names = Set(
             [
+                :load,
+                :refresh,
+                :exists,
+                :cachepath,
+                :invalidate!,
+                :cache_info,
+                :clear!,
                 :cachekey,
                 :CacheInfo,
                 :StashError,
@@ -18,20 +26,7 @@ using Test
                 :DigestMismatchError,
             ]
         )
-        expected_exports = Set(
-            [
-                :Stash,
-                Symbol("@stash"),
-                Symbol("@from_cache"),
-                :load,
-                :refresh,
-                :exists,
-                :cachepath,
-                :invalidate!,
-                :cache_info,
-                :clear!,
-            ]
-        )
+        expected_exports = Set([:Stash, Symbol("@stash"), Symbol("@from_cache")])
         @test Set(names(Stash)) ==
             union(expected_exports, public_names)
         @test Set(filter(n -> Base.isexported(Stash, n), names(Stash))) == expected_exports

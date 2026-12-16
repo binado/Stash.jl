@@ -20,15 +20,50 @@ jobs:
       fail-fast: false
       matrix:
         julia: ['1.12', '1']
+        dependencies: [latest]
+        include:
+          - julia: '1.12'
+            dependencies: minimum
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
         with:
           version: ${{ matrix.julia }}
       - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-downgrade-compat@v2
+        if: matrix.dependencies == 'minimum'
+        with:
+          mode: deps
+          julia_version: ${{ matrix.julia }}
+      # The downgrade action promotes test extras into [deps] so Pkg.test keeps
+      # their resolved floors. Aqua then treats those extras as runtime
+      # dependencies. Put them back in [extras] and refresh the manifest hash;
+      # the locked versions stay in the manifest.
+      - name: Restore test extras after downgrade
+        if: matrix.dependencies == 'minimum'
+        run: |
+          julia --startup-file=no -e '
+          import TOML
+          import Pkg
+          path = "Project.toml"
+          project = TOML.parsefile(path)
+          deps = project["deps"]
+          for (name, uuid) in get(project, "extras", Dict())
+              get(deps, name, nothing) == uuid || continue
+              delete!(deps, name)
+          end
+          open(path, "w") do io
+              TOML.print(io, project)
+          end
+          Pkg.activate(".")
+          ctx = Pkg.Types.Context()
+          Pkg.Operations.record_project_hash(ctx.env)
+          Pkg.Types.write_manifest(ctx.env.manifest, ctx.env.manifest_file)
+          '
       - uses: julia-actions/julia-runtest@v1
         with:
           coverage: 'false'
+          allow_reresolve: ${{ matrix.dependencies != 'minimum' }}
   format:
     runs-on: ubuntu-latest
     steps:

@@ -12,9 +12,9 @@ Random = "9a3f8284-a2c9-5f02-9a11-845980a1fd5c"
 SHA = "ea8e919c-243c-51af-8825-aaa63cd721ce"
 
 [compat]
-Aqua = "0.8"
+Aqua = "0.8.14"
 ExprTools = "0.1.11"
-JET = "0.9, 0.10, 0.11, 0.12, 0.13"
+JET = "0.11, 0.12, 0.13"
 JLD2 = "0.6.7"
 JSON = "1.13.4"
 Mmap = "1.11.0"

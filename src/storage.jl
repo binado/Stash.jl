@@ -1,6 +1,7 @@
 import JLD2
 import JSON
 import Mmap
+using Random: randstring
 
 const FORMAT_VERSION = Int64(2)
 const METADATA_FILENAME = "metadata.json"
@@ -43,6 +44,34 @@ function snapshot_metadata(argument_digest, result, payload)
         string(VERSION), basename(payload), bytes2hex(open(SHA.sha256, payload, "r")),
     )
     return SnapshotMetadata(FORMAT_VERSION, fields..., metadata_checksum(FORMAT_VERSION, fields...))
+end
+
+function is_enoent(err)
+    if err isa SystemError
+        return err.errnum == Base.Libc.ENOENT
+    elseif err isa Base.IOError
+        return err.code == Base.UV_ENOENT
+    end
+    return false
+end
+
+# Create an empty, uniquely named staging file in `dir` with `O_EXCL`. Not
+# `mktemp`: `mkstemp` creates files with mode 0600, and the published entry
+# would then be unreadable to other users of a shared cache. Mode 0644 here is
+# reduced by the process umask, matching ordinary file creation.
+function create_temp_file(dir::AbstractString)
+    flags = Base.Filesystem.JL_O_WRONLY | Base.Filesystem.JL_O_CREAT | Base.Filesystem.JL_O_EXCL
+    while true
+        path = joinpath(dir, ".tmp-" * randstring(16))
+        try
+            close(Base.Filesystem.open(path, flags, 0o644))
+            return path
+        catch err
+            err isa Base.IOError && err.code == Base.UV_EEXIST && continue
+            rethrow()
+        end
+    end
+    return
 end
 
 function write_snapshot(path::String, digest::AbstractString, result)
@@ -171,6 +200,8 @@ function open_snapshot_file(path)
         rethrow()
     end
 end
+
+struct CacheMiss end
 
 function read_snapshot(path::String, digest::AbstractString, expected_type::Type = Any; strict::Bool = true)
     missing_payload = nothing
