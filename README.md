@@ -28,7 +28,7 @@ load(simulate, x; seed = 42)        # read the cached result or throw Stash.Cach
 @from_cache simulate(x; seed = 42)   # same read using ordinary call syntax
 refresh(simulate, x)                # recompute and atomically replace on success
 exists(simulate, x)                 # Bool, presence only
-cachepath(simulate, x)              # entry path without touching disk
+cachepath(simulate, x)              # metadata.json path without touching disk
 invalidate!(simulate, x)            # delete this entry; returns Bool
 cache_info(simulate)                # Stash.CacheInfo(entries, size_bytes)
 clear!(simulate)                    # delete all entries for the current version
@@ -97,11 +97,16 @@ Stash sorts `Dict{String,V}` keys before hashing. Only use these dictionaries
 when the result is independent of iteration order. Functions, random number
 generators and array views are unsupported as cache keys.
 
-Entries are stored at `<directory>/<namespace>/<version>/<sha256>.jld2` with a
-32-byte SHA-256 trailer and published atomically. A failed `refresh` preserves
-any existing good entry, and a corrupted entry raises `Stash.StashError`
-(`Stash.ValueTypeError`, `Stash.StorageFormatError`, or
-`Stash.DigestMismatchError`) rather than silently recomputing.
+Each entry lives in `<directory>/<namespace>/<version>/<sha256>/`. Its
+`metadata.json` sidecar records the format, argument digest, result type,
+diagnostic versions, payload filename, and SHA-256 checksums. The referenced
+JLD2 file contains a single `result` dataset and can be opened directly with
+JLD2. Stash publishes the entry by atomically replacing `metadata.json` after
+the payload is complete. `invalidate!` and `clear!` remove the entire digest
+directory, which is reserved for Stash files.
+
+A failed `refresh` preserves any existing good entry. A corrupted entry raises
+`Stash.StorageFormatError` or `Stash.DigestMismatchError`.
 An intact entry whose type cannot be rebuilt (for example, the defining module
 is not loaded) or no longer matches the inferred return type is recomputed and
 replaced by a `@stash` call, while `load` and `@from_cache` throw

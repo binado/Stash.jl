@@ -5,8 +5,8 @@ Summary of cached entries in the current version directory of a `@stash`
 function.
 
 Fields:
-- `entries::Int`: number of matching regular `.jld2` entry files.
-- `size_bytes::Int64`: total size in bytes across those entry files.
+- `entries::Int`: number of entries with a regular `metadata.json` file.
+- `size_bytes::Int64`: total size in bytes of their metadata and payload files.
 """
 struct CacheInfo
     entries::Int
@@ -67,8 +67,8 @@ function load end
 """
     refresh(f, args...; kwargs...)
 
-Recompute the cached method selected by `f(args...; kwargs...)` without reading
-any existing entry, atomically replace the entry on success, and return the
+Recompute the cached method selected by `f(args...; kwargs...)`, atomically
+replace the entry on success, and return the
 computed value with the same inferred return type as `f(args...; kwargs...)`.
 
 If computation or serialization fails, any existing good entry is preserved.
@@ -79,17 +79,16 @@ function refresh end
 """
     exists(f, args...; kwargs...) -> Bool
 
-Return `true` if a regular cache entry file exists for the call
-`f(args...; kwargs...)`, or `false` if absent. Does not read or validate the
-file contents. Raises `StorageFormatError` if the target path is unsafe (such as
-a symlink or non-regular file).
+Return `true` if the entry for `f(args...; kwargs...)` has a regular
+`metadata.json` file, or `false` if absent. Does not read or validate
+the entry contents. Raises `StorageFormatError` if the target path is unsafe.
 """
 function exists end
 
 """
     cachepath(f, args...; kwargs...) -> String
 
-Return the filesystem path of the cache entry for `f(args...; kwargs...)`
+Return the filesystem path of the cache entry's `metadata.json` for `f(args...; kwargs...)`
 without touching the disk. Raises `ArgumentError` if `f` or the selected method
 is not cached with `@stash`.
 """
@@ -106,9 +105,9 @@ function invalidate! end
 """
     cache_info(f) -> Stash.CacheInfo
 
-Count matching regular entry files and sum their byte sizes in the current
+Count entries and sum the sizes of their metadata and payload files in the current
 version directory for `@stash`-cached function `f`. Unrelated files, temporary
-files, symlinks, subdirectories, and other versions are ignored. Returns
+files, symlinks, and other versions are ignored. Returns
 `CacheInfo(0, 0)` without creating directories if the directory is missing.
 """
 function cache_info end
@@ -116,10 +115,9 @@ function cache_info end
 """
     clear!(f)
 
-Remove all matching regular entry files in the current version directory for
-`@stash`-cached function `f`, leaving unrelated files, symlinks,
-subdirectories, and other versions intact. Does nothing if the directory is
-missing.
+Remove all entries in the current version directory for `@stash`-cached
+function `f`, leaving unrelated files, symlinks, directories, and other
+versions intact. Does nothing if the version directory is missing.
 """
 function clear! end
 
@@ -142,12 +140,6 @@ end
 
 is_hex_digest(s::AbstractString) = is_hex_digest(codeunits(s))
 
-function is_entry_filename(name::AbstractString)
-    ncodeunits(name) == 69 || return false
-    endswith(name, ".jld2") || return false
-    return is_hex_digest(view(codeunits(name), 1:64))
-end
-
 # Resolve paths against `pwd()` at operation time with no filesystem I/O.
 cache_root(cfg::CacheConfig) = abspath(cfg.directory)
 namespace_dir(cfg::CacheConfig) = joinpath(cache_root(cfg), cfg.namespace)
@@ -157,7 +149,7 @@ function entry_path(cfg::CacheConfig, digest::AbstractString)
     cfg = validate_config(cfg)
     is_hex_digest(digest) ||
         throw(ArgumentError("digest must be 64 lowercase hexadecimal characters"))
-    return joinpath(version_dir(cfg), string(digest, ".jld2"))
+    return joinpath(version_dir(cfg), digest, METADATA_FILENAME)
 end
 
 function cachepath(cfg::CacheConfig, digest::AbstractString)
@@ -175,19 +167,23 @@ function check_dir_target(path::String, label::String)
     return true
 end
 
-# Check that the namespace/version directories and entry path are safe.
-# Returns `true` if the entry exists as a regular file, `false` if absent.
+function check_file_target(path::String, label::String)
+    st = lstat(path)
+    st.mode == 0 && return false
+    Base.Filesystem.islink(st) &&
+        throw(StorageFormatError(path, "$label must not be a symlink"))
+    Base.Filesystem.isfile(st) ||
+        throw(StorageFormatError(path, "$label is not a regular file"))
+    return true
+end
+
+# Return whether the entry has published metadata, checking its path first.
 function check_entry_target(cfg::CacheConfig, digest::AbstractString)
     path = entry_path(cfg, digest)
     check_dir_target(namespace_dir(cfg), "namespace") || return false
     check_dir_target(version_dir(cfg), "version") || return false
-    st = lstat(path)
-    st.mode == 0 && return false
-    Base.Filesystem.islink(st) &&
-        throw(StorageFormatError(path, "cache entry must not be a symlink"))
-    Base.Filesystem.isfile(st) ||
-        throw(StorageFormatError(path, "cache entry path is not a regular file"))
-    return true
+    check_dir_target(dirname(path), "entry") || return false
+    return check_file_target(path, "cache metadata")
 end
 
 function exists(cfg::CacheConfig, digest::AbstractString)
@@ -196,8 +192,21 @@ end
 
 function invalidate!(cfg::CacheConfig, digest::AbstractString)
     check_entry_target(cfg, digest) || return false
-    rm(entry_path(cfg, digest))
-    return true
+    return remove_entry_dir(dirname(entry_path(cfg, digest)))
+end
+
+function remove_entry_dir(dir)
+    # Detach the entry before deleting its files. A writer can then safely
+    # recreate the digest directory while the detached files are removed.
+    return mktempdir(dirname(dir); prefix = ".tmp-") do tmp
+        try
+            rename_atomic(dir, joinpath(tmp, "entry"))
+        catch err
+            is_enoent(err) && return false
+            rethrow()
+        end
+        return true
+    end
 end
 
 function safe_version_dir(cfg::CacheConfig)
@@ -212,11 +221,10 @@ function foreach_entry(fn, cfg::CacheConfig)
     ver_dir = safe_version_dir(cfg)
     ver_dir === nothing && return nothing
     for name in readdir(ver_dir)
-        is_entry_filename(name) || continue
+        is_hex_digest(name) || continue
         p = joinpath(ver_dir, name)
-        st = lstat(p)
-        st.mode == 0 && continue
-        Base.Filesystem.islink(st) && continue
+        Base.Filesystem.isdir(lstat(p)) || continue
+        st = lstat(joinpath(p, METADATA_FILENAME))
         Base.Filesystem.isfile(st) || continue
         fn(p, st)
     end
@@ -226,16 +234,20 @@ end
 function cache_info(cfg::CacheConfig)
     entries = 0
     size_bytes = Int64(0)
-    foreach_entry(cfg) do _, st
+    foreach_entry(cfg) do dir, st
         entries += 1
         size_bytes += Int64(st.size)
+        for name in published_payloads(dir)
+            payload = lstat(joinpath(dir, name))
+            Base.Filesystem.isfile(payload) && (size_bytes += Int64(payload.size))
+        end
     end
     return CacheInfo(entries, size_bytes)
 end
 
 function clear!(cfg::CacheConfig)
     foreach_entry(cfg) do p, _
-        rm(p)
+        remove_entry_dir(p)
     end
     return nothing
 end
@@ -264,7 +276,7 @@ function refresh(f::F, args...; kwargs...) where {F}
     check_entry_target(cfg, digest)
     path = entry_path(cfg, digest)
     result = bc.impl(bc.args...)
-    publish_atomic(tmp -> write_snapshot(tmp, digest, result), path)
+    write_snapshot(path, digest, result)
     return result::T
 end
 

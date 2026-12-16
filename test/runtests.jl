@@ -80,7 +80,7 @@ using Test
         @test occursin("/tmp/entry.jld2", sfe_msg)
         @test occursin("truncated file", sfe_msg)
 
-        for check in (:checksum, :argument_digest)
+        for check in (:checksum, :metadata_checksum, :argument_digest)
             dme = Stash.DigestMismatchError(check, "/tmp/entry.jld2", "aaaa", "bbbb")
             dme_msg = sprint(showerror, dme)
             @test occursin(string(check), dme_msg)
@@ -121,8 +121,8 @@ using Test
 
     include("golden_digests.jl")
     include("binding.jl")
-    include("atomic.jl")
     include("storage.jl")
+    include("atomic.jl")
     include("digest.jl")
     include("management.jl")
     include("calls.jl")

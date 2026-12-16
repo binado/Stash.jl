@@ -120,7 +120,7 @@ end
                 p = cachepath(compute_sample, g, w)
                 @assert isfile(p)
                 info = cache_info(compute_sample)
-                @assert info == Stash.CacheInfo(1, Int64(filesize(p)))
+                @assert info == Stash.CacheInfo(1, Int64(sum(filesize, readdir(dirname(p); join = true))))
                 println("OK:seed")
             elseif MODE == "precompiled_binding"
                 f = ProcessFixturePkg.precompiled_fn
@@ -135,7 +135,7 @@ end
                 @assert exists(compute_sample, g, w)
                 p = cachepath(compute_sample, g, w)
                 info = cache_info(compute_sample)
-                @assert info == Stash.CacheInfo(1, Int64(filesize(p)))
+                @assert info == Stash.CacheInfo(1, Int64(sum(filesize, readdir(dirname(p); join = true))))
 
                 res = compute_sample(g, w)
                 @assert EXECS[] == 0
