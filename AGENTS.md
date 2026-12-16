@@ -14,11 +14,15 @@
   issue with their trade-offs, and update the README, golden digests and this
   file together.
 - Cached calls must infer the same return type as the uncached function.
-- Publish entries atomically (temporary file in the version directory, then
-  rename). Never silently recompute on corrupt entries (bad checksum, digest or format).
-  A `@stash` call recomputes only on a missing entry or an intact entry whose
-  result cannot be restored as the inferred return type; `load` and
-  `@from_cache` stay strict and throw.
+- Readers must never see a partially written entry, and a damaged entry must be
+  reported rather than hidden. The current design publishes atomically
+  (temporary file in the version directory, then rename) and throws on a bad
+  checksum, digest or format instead of recomputing, because silent
+  recomputation would mask disk faults, races and hashing bugs. A `@stash` call
+  recomputes only on a missing entry or an intact entry whose result cannot be
+  restored as the inferred return type (for example after a type changed);
+  `load` and `@from_cache` never compute, so they throw in both cases. Change
+  this behavior through the design issue, as for hashing.
 - Use Julia-style docstrings on public APIs, Runic formatting, and Conventional Commits.
 - Run `Pkg.test()` for changes and add a regression test with every fix.
 - Use a non-main branch and open a focused pull request when a remote is configured.
