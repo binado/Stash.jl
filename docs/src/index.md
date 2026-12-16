@@ -88,8 +88,14 @@ option may contain `/`, `\` or a NUL byte.
 
 Built-in types (primitives, strings, symbols, tuples, named tuples, vectors,
 `Dict{String,V}`, and dense `Array{T,N}` of supported `isbits` elements) are
-hashed directly with length-framed SHA-256. Stash sorts dictionary keys before
-hashing, so use dictionaries only when iteration order cannot affect the result.
+hashed directly with a self-delimiting SHA-256 encoding. Stash sorts dictionary
+keys before hashing, so use dictionaries only when iteration order cannot
+affect the result.
+
+Stash hashes all NaNs of the same floating-point type identically, including
+those in arrays. Only cache functions whose results are independent of NaN
+signs and payloads. For example, `signbit(NaN)` and `signbit(-NaN)` differ
+even though the two inputs share a cache key.
 
 For a user-defined struct, define `Stash.cachekey` to return a supported value.
 

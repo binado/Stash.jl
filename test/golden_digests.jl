@@ -10,7 +10,7 @@ using Test
             "f(x::Int64; seed::Int64 = 42)",
             (x = 7, seed = 42),
         )
-        @test d1 == "03822749c7da695de431177e154b6790d4cc700a81e2eba734f02aea7adc2b1e"
+        @test d1 == "2249b9bedaa0dcb5108af283e240990842a719c1645829c65533075c17553b7d"
         @test length(d1) == 64
         @test all(c -> c in '0':'9' || c in 'a':'f', d1)
 
@@ -20,7 +20,7 @@ using Test
         @test Stash.call_digest(cfg, "f(x::Int64; seed::Int64 = 42)", ["x" => 7, "seed" => 42]) == d1
 
         d2 = Stash.call_digest("MyMod.f", "1", "f()", (;))
-        @test d2 == "69df21ae8dae1e76ff7e6e84ca4f2d1ea8d85578ab6442fec875dd0efc3425ff"
+        @test d2 == "7914dc829ac0fcd5fe41a0054ef6086f41cb1d2d96555721e78930fcfd6ffdf0"
         @test Stash.call_digest("MyMod.f", "1", "f()", ()) == d2
 
         d3 = Stash.call_digest(
@@ -40,12 +40,12 @@ using Test
                 j = 'λ',
             ),
         )
-        @test d3 == "6abf9ac3009e43202c3a8c1ae7e4ca85453c7e78efe3b168403a574690054669"
+        @test d3 == "082c9147be364333597be31acd0d631eca57304b9a225cb58e001d9b77cc5566"
 
         # Independent byte-level verification of the call envelope and format id.
         io = IOBuffer()
         write_str = (out, s) -> (write(out, htol(UInt64(ncodeunits(s)))); write(out, codeunits(s)))
-        write_str(io, "Stash.key.v1")
+        write_str(io, "Stash.key.v2")
         write_str(io, "MyMod.f")
         write_str(io, "1")
         write_str(io, "f(x::Int64; seed::Int64 = 42)")
@@ -66,35 +66,56 @@ using Test
         @test Stash.call_digest("ns", "1", "f(a, b)", (a = 1, c = 2)) != base
         @test Stash.call_digest("ns", "1", "f(a, b)", (a = 1,)) != base
 
-        # Length-framing prevents boundary ambiguity across adjacent strings.
+        # Length prefixes prevent boundary ambiguity across adjacent strings.
         @test Stash.call_digest("ab", "c", "sig", (;)) !=
             Stash.call_digest("a", "bc", "sig", (;))
         @test Stash.call_digest("ns", "ab", "c", (;)) !=
             Stash.call_digest("ns", "a", "bc", (;))
 
-        z = Complex{Int8}(1, 2)
-        io = IOBuffer()
-        write_text = (out, s) -> write(out, htol(UInt64(ncodeunits(s))), codeunits(s))
-        for s in ("Stash.key.v1", "ns", "1", "f(x)")
-            write_text(io, s)
-        end
-        write(io, htol(UInt64(1)))
-        write_text(io, "x")
+        # Leaf lengths and child counts keep nested values unambiguous.
+        digest_of(v) = Stash.call_digest("ns", "1", "f(x)", (x = v,))
+        @test digest_of(("ab", "c")) != digest_of(("a", "bc"))
+        @test digest_of(Any["ab", "c"]) != digest_of(Any["a", "bc"])
+        @test digest_of(Any[Any[1], 2]) != digest_of(Any[1, Any[2]])
+        @test digest_of(Any[Any[], Any[1]]) != digest_of(Any[Any[1], Any[]])
+        @test digest_of(Dict("a" => "bc")) != digest_of(Dict("ab" => "c"))
 
-        complex_type = "Base.Complex{Core.Int8}"
-        tuple_type = "Tuple{Base.Complex{Core.Int8}, Core.UInt8}"
-        complex_length = 8 + ncodeunits(complex_type) + (9 + 1) * 2
-        tuple_length = 8 + ncodeunits(tuple_type) + 8 + 9 + complex_length + 9 + 1
-        write(io, UInt8(0x15), htol(UInt64(tuple_length)))
-        write_text(io, tuple_type)
-        write(io, htol(UInt64(2)), UInt8(0x11), htol(UInt64(complex_length)))
-        write_text(io, complex_type)
+        # Independent byte-level construction of the v2 layout.
+        write_text = (out, s) -> write(out, htol(UInt64(ncodeunits(s))), codeunits(s))
+        function envelope()
+            io = IOBuffer()
+            for s in ("Stash.key.v2", "ns", "1", "f(x)")
+                write_text(io, s)
+            end
+            write(io, htol(UInt64(1)))
+            write_text(io, "x")
+            return io
+        end
+
+        # Composite: tag, type name, child count, then each child, preceded by
+        # its key for named children.
+        io = envelope()
+        write(io, UInt8(0x15))
+        write_text(io, "Tuple{Base.Complex{Core.Int8}, Core.UInt8}")
+        write(io, htol(UInt64(2)))
+        write(io, UInt8(0x11))
+        write_text(io, "Base.Complex{Core.Int8}")
+        write(io, htol(UInt64(2)))
+        write_text(io, "re")
         write(io, UInt8(0x03), htol(UInt64(1)), Int8(1))
+        write_text(io, "im")
         write(io, UInt8(0x03), htol(UInt64(1)), Int8(2))
         write(io, UInt8(0x08), htol(UInt64(1)), UInt8(3))
+        z = Complex{Int8}(1, 2)
+        @test digest_of((z, UInt8(3))) == bytes2hex(SHA.sha256(take!(io)))
 
-        @test Stash.call_digest("ns", "1", "f(x)", (x = (z, UInt8(3)),)) ==
-            bytes2hex(SHA.sha256(take!(io)))
+        # Dense array: tag, element type, rank, dimensions, element bytes.
+        io = envelope()
+        write(io, UInt8(0x19))
+        write_text(io, "Core.Int16")
+        write(io, htol(UInt64(2)), htol(UInt64(2)), htol(UInt64(1)))
+        write(io, htol(Int16(1)), htol(Int16(-2)))
+        @test digest_of(reshape(Int16[1, -2], 2, 1)) == bytes2hex(SHA.sha256(take!(io)))
     end
 
     @testset "Type distinctions" begin
@@ -225,7 +246,7 @@ end
         "h(t, nt)",
         (t = (1, "two", :three), nt = (a = 1.5, b = (true, nothing))),
     )
-    @test d_tuple == "32e214da9bcba2026d3488cbe0d96de213a91d7d4e04606b69e52169b9bfb579"
+    @test d_tuple == "9797df0788758c7f690f5da9bbf063ba7744a156aa009befbfb922e96da91ec0"
 
     d_vec_dict = Stash.call_digest(
         "MyMod.col",
@@ -233,7 +254,7 @@ end
         "h(v, d)",
         (v = ["alpha", "beta"], d = Dict("b" => 2, "a" => 1)),
     )
-    @test d_vec_dict == "5783c8510f908e74e07740053fd375877d47307b76d50af759ac9179300c0862"
+    @test d_vec_dict == "977fa4f84176fdfd8a74f46a35c55fcac7b7d8399cb1d388b2f418570ea0c128"
 
     d_dense = Stash.call_digest(
         "MyMod.col",
@@ -244,7 +265,7 @@ end
             z = Complex{Float64}[Complex(NaN, 1.0), Complex(2.0, -0.0)],
         ),
     )
-    @test d_dense == "484a003e664cc488df56f5996c7920b1670730cd7caf7e0c328b7c7c109e9dc4"
+    @test d_dense == "214ea6d282b2021d38f20efdaddb8b8491478b4c905b378d67c666aa4bdfdb57"
 
     d_proj = Stash.call_digest(
         "MyMod.col",
@@ -252,5 +273,5 @@ end
         "h(g)",
         (g = GoldenFixtures.Grid(0.0, 1.0, 10),),
     )
-    @test d_proj == "ed316663af99024d75f001750aa5127e71d3b5ddc3b22d337afc9389c16bfe1b"
+    @test d_proj == "6382a1057526537fc64876b556b9f1d259ab337354ebee270ef1b9944fc63b96"
 end

@@ -3,16 +3,28 @@
 - Stash.jl persistently memoizes deterministic functions on disk. The design
   decisions live in the GitHub design issue; keep the README contract in sync.
 - Keep argument hashing, storage, cache entries, and macro expansion separate.
-- Hash arguments with the strict, length-framed SHA-256 encoder only. Never use
-  `Base.hash` or `Serialization` for cache keys.
-- Users extend hashing by adding `Stash.cachekey` methods, never by touching the
-  hasher. Do not hash structs implicitly.
+- For functions that satisfy the README contract, calls that could return
+  different results must have distinct keys. In particular, results must be
+  independent of dictionary iteration order and NaN signs and payloads,
+  since Stash sorts dictionary keys and canonicalizes NaNs by type. The design
+  meets this with a strict, self-delimiting SHA-256 encoder that rejects unknown
+  types; users extend it with `Stash.cachekey`, and structs are not hashed
+  implicitly. `Base.hash` (64-bit, not stable across Julia versions) and
+  `Serialization` (version-dependent bytes) do not meet it.
+- These hashing choices are design decisions, not fixed rules. Propose changes,
+  such as another hashing library or implicit struct hashing, in the design
+  issue with their trade-offs, and update the README, golden digests and this
+  file together.
 - Cached calls must infer the same return type as the uncached function.
-- Publish entries atomically (temporary file in the version directory, then
-  rename). Never silently recompute on corrupt entries (bad checksum, digest or format).
-  A `@stash` call recomputes only on a missing entry or an intact entry whose
-  result cannot be restored as the inferred return type; `load` and
-  `@from_cache` stay strict and throw.
+- Readers must never see a partially written entry, and a damaged entry must be
+  reported rather than hidden. The current design publishes atomically
+  (temporary file in the version directory, then rename) and throws on a bad
+  checksum, digest or format instead of recomputing, because silent
+  recomputation would mask disk faults, races and hashing bugs. A `@stash` call
+  recomputes only on a missing entry or an intact entry whose result cannot be
+  restored as the inferred return type (for example after a type changed);
+  `load` and `@from_cache` never compute, so they throw in both cases. Change
+  this behavior through the design issue, as for hashing.
 - Use Julia-style docstrings on public APIs, Runic formatting, and Conventional Commits.
 - Run `Pkg.test()` for changes and add a regression test with every fix.
 - Use a non-main branch and open a focused pull request when a remote is configured.
