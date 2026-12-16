@@ -123,51 +123,52 @@ function verify_snapshot_metadata(
     return stored_result_type
 end
 
+# An entry that is intact but whose result cannot be used as the call's return
+# type. `strict` readers throw `error`; `@stash` calls recompute instead.
+struct Unrestorable
+    error::StorageFormatError
+end
+
 function validate_restored_result(
         result,
         stored_result_type::String,
         expected_return_type::Type,
         path_str::String,
+        strict::Bool,
     )
-    if result isa JLD2.ReconstructedMutable || result isa JLD2.ReconstructedStatic
-        throw(
-            StorageFormatError(
-                path_str,
-                "cannot restore result of type $(stored_result_type): type could not be reconstructed; load the defining module or bump the cache version",
-            ),
-        )
+    problem = if result isa JLD2.ReconstructedMutable || result isa JLD2.ReconstructedStatic
+        "cannot restore result of type $(stored_result_type): type could not be reconstructed; load the defining module or bump the cache version"
+    elseif !(result isa expected_return_type)
+        "restored result of type $(typeof(result)) is incompatible with inferred return type $(expected_return_type); bump the cache version if the return type changed"
+    else
+        return result
     end
-
-    if !(result isa expected_return_type)
-        throw(
-            StorageFormatError(
-                path_str,
-                "restored result of type $(typeof(result)) is incompatible with inferred return type $(expected_return_type); bump the cache version if the return type changed",
-            ),
-        )
-    end
-
-    return result
+    err = StorageFormatError(path_str, problem)
+    strict && throw(err)
+    return Unrestorable(err)
 end
 
 function read_snapshot(
         path::AbstractString,
         expected_digest::AbstractString,
-        expected_return_type::Type = Any,
+        expected_return_type::Type = Any;
+        strict::Bool = true,
     )
     path_str = String(path)
     return open(path_str, "r") do io
-        read_snapshot(io, path_str, String(expected_digest), expected_return_type)
+        read_snapshot(io, path_str, String(expected_digest), expected_return_type; strict)
     end
 end
 
 # Map an open format-1 snapshot read-only, verify its SHA-256 trailer and
-# metadata before restoring `result`, and validate the restored value.
+# metadata before restoring `result`, and validate the restored value. With
+# `strict = false`, an unusable but intact result is returned as `Unrestorable`.
 function read_snapshot(
         io::IOStream,
         path_str::String,
         expected_digest::String,
-        expected_return_type::Type,
+        expected_return_type::Type;
+        strict::Bool = true,
     )
     mapped = Mmap.mmap(io)
     if length(mapped) <= TRAILER_BYTES
@@ -208,7 +209,9 @@ function read_snapshot(
     try
         stored_result_type = verify_snapshot_metadata(f, path_str, expected_digest)
         result = f["result"]
-        return validate_restored_result(result, stored_result_type, expected_return_type, path_str)
+        return validate_restored_result(
+            result, stored_result_type, expected_return_type, path_str, strict,
+        )
     finally
         close(f)
     end

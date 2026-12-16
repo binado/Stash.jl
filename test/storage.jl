@@ -413,6 +413,11 @@ end
             @test err2 isa Stash.StorageFormatError
             @test err2.path == inferred_path
             @test occursin("version", lowercase(err2.message))
+
+            # Non-strict readers report the same problem without throwing.
+            soft = Stash.read_snapshot(inferred_path, digest_a, Float64; strict = false)
+            @test soft isa Stash.Unrestorable
+            @test soft.error.path == inferred_path
         end
     end
 
@@ -449,6 +454,9 @@ end
                 @test err isa Stash.StorageFormatError
                 @test err.path == path
                 @test occursin("version", lowercase(err.message))
+
+                soft = Stash.read_snapshot(path, digest_a, Any; strict = false)
+                @test soft isa Stash.Unrestorable
             end
         end
     end
