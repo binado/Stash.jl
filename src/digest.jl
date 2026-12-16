@@ -46,8 +46,8 @@ function cachekey end
 # also writes its type name, so a projection never hashes like the built-in
 # value it projects to.
 #
-# Changing any byte of this encoding changes every key: bump `KEY_FORMAT_ID`
-# and regenerate the golden digests in `test/golden_digests.jl`.
+# When changing the encoding, bump `KEY_FORMAT_ID` and regenerate the golden
+# digests in `test/golden_digests.jl`. The format ID bump changes every key.
 const KEY_FORMAT_ID = "Stash.key.v2"
 
 const TAG_NOTHING = UInt8(0x01)

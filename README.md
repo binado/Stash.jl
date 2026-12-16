@@ -93,6 +93,10 @@ printing, or a different defining module (for example a Pluto workspace), yields
 new keys and recomputation: this causes cache misses, never wrong results. Set an
 explicit stable `namespace` and bump `version` as needed.
 
+Stash hashes all NaNs of the same floating-point type identically, including
+those in arrays. Only cache functions whose results are independent of NaN
+signs and payloads.
+
 Stash sorts `Dict{String,V}` keys before hashing. Only use these dictionaries
 when the result is independent of iteration order. Functions, random number
 generators and array views are unsupported as cache keys.

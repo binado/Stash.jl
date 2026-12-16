@@ -3,8 +3,10 @@
 - Stash.jl persistently memoizes deterministic functions on disk. The design
   decisions live in the GitHub design issue; keep the README contract in sync.
 - Keep argument hashing, storage, cache entries, and macro expansion separate.
-- Cache keys must not let two calls that could return different results share a
-  key: a cache miss is acceptable, a wrong result is not. The current design
+- For functions that satisfy the README contract, calls that could return
+  different results must have distinct keys. In particular, results must be
+  independent of dictionary iteration order and NaN signs and payloads,
+  since Stash sorts dictionary keys and canonicalizes NaNs by type. The design
   meets this with a strict, self-delimiting SHA-256 encoder that rejects unknown
   types; users extend it with `Stash.cachekey`, and structs are not hashed
   implicitly. `Base.hash` (64-bit, not stable across Julia versions) and
