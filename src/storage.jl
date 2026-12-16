@@ -1,126 +1,204 @@
 import JLD2
+import JSON
 import Mmap
-import SHA
 
-const FORMAT_VERSION = 1
-const TRAILER_BYTES = 32
+const FORMAT_VERSION = Int64(2)
+const METADATA_FILENAME = "metadata.json"
 const STASH_VERSION = string(pkgversion(@__MODULE__))
 const JLD2_VERSION = string(pkgversion(JLD2))
+const PAYLOAD_FILENAME_PATTERN = r"\Aresult-[a-zA-Z0-9]{16}\.jld2\z"
 
-# Reject top-level results that cannot meaningfully round-trip across sessions.
-function validate_result_value(result)
+struct SnapshotMetadata
+    # Keep the JSON numeric type so a float or Boolean cannot stand in for an integer.
+    format_version::Union{Int64, Float64, Bool}
+    argument_digest::String
+    result_type::String
+    stash_version::String
+    jld2_version::String
+    julia_version::String
+    payload::String
+    payload_checksum::String
+    metadata_checksum::String
+end
+
+function metadata_checksum(format_version, fields::String...)
+    enc = DigestEncoder()
+    feed_u64!(enc, UInt64(format_version))
+    for field in fields
+        feed_utf8!(enc, field)
+    end
+    return bytes2hex(SHA.digest!(enc.ctx))
+end
+
+function metadata_checksum(meta::SnapshotMetadata)
+    return metadata_checksum(
+        meta.format_version, meta.argument_digest, meta.result_type, meta.stash_version,
+        meta.jld2_version, meta.julia_version, meta.payload, meta.payload_checksum,
+    )
+end
+
+function snapshot_metadata(argument_digest, result, payload)
+    fields = (
+        String(argument_digest), string(typeof(result)), STASH_VERSION, JLD2_VERSION,
+        string(VERSION), basename(payload), bytes2hex(open(SHA.sha256, payload, "r")),
+    )
+    return SnapshotMetadata(FORMAT_VERSION, fields..., metadata_checksum(FORMAT_VERSION, fields...))
+end
+
+function write_snapshot(path::String, digest::AbstractString, result)
     if result isa Union{Function, Ptr, IO, Task, Module}
-        throw(
-            ValueTypeError(
-                "result",
-                "cannot cache top-level result of type $(typeof(result))",
-            ),
-        )
+        throw(ValueTypeError("result", "cannot cache top-level result of type $(typeof(result))"))
     end
-    return nothing
-end
+    dir = dirname(path)
 
-# Write a format-1 JLD2 snapshot followed by the 32-byte raw SHA-256 trailer
-# of the complete closed JLD2 payload.
-function write_snapshot(
-        path::AbstractString,
-        argument_digest::AbstractString,
-        result,
-    )
-    validate_result_value(result)
-    path_str = String(path)
-    digest_str = String(argument_digest)
-    result_type_str = string(typeof(result))
-    julia_version_str = string(VERSION)
-
-    JLD2.jldopen(path_str, "w") do f
-        f["format_version"] = FORMAT_VERSION
-        f["argument_digest"] = digest_str
-        f["result_type"] = result_type_str
-        f["result"] = result
-        f["stash_version"] = STASH_VERSION
-        f["jld2_version"] = JLD2_VERSION
-        f["julia_version"] = julia_version_str
+    while true
+        mkpath(dir)
+        tmp = try
+            create_temp_file(dir)
+        catch err
+            is_enoent(err) && continue
+            rethrow()
+        end
+        # The metadata staging name reserves this generation. If invalidation
+        # moves the directory during this write, its staging file moves too
+        # and the rename cannot publish it into a newly created directory.
+        payload = joinpath(dir, "result-" * chop(basename(tmp); head = 5, tail = 0) * ".jld2")
+        published = false
+        try
+            JLD2.jldopen(payload, "w") do f
+                f["result"] = result
+                return nothing
+            end
+            meta = snapshot_metadata(digest, result, payload)
+            open(tmp, "r+") do io
+                JSON.json(io, meta; pretty = 2)
+                println(io)
+            end
+            rename_atomic(tmp, path)
+            published = true
+        catch err
+            is_enoent(err) && !ispath(tmp) && continue
+            rethrow()
+        finally
+            if !published
+                remove_cache_file(tmp)
+                remove_cache_file(payload)
+            end
+        end
+        prune_payloads(path, digest)
         return nothing
     end
-
-    checksum = open(SHA.sha256, path_str, "r")
-    open(path_str, "a") do io
-        write(io, checksum)
-        return nothing
-    end
-    return nothing
+    return
 end
 
-function read_metadata(f::JLD2.JLDFile, key::String, path_str::String)
-    if !haskey(f, key)
-        throw(StorageFormatError(path_str, "missing required metadata $(repr(key))"))
-    end
-    try
-        return f[key]
+function published_payloads(dir)
+    names = try
+        readdir(dir; sort = false)
     catch err
-        throw(
-            StorageFormatError(
-                path_str,
-                "malformed metadata $(repr(key)): $(sprint(showerror, err))",
-            ),
-        )
+        is_enoent(err) && return String[]
+        rethrow()
+    end
+    return filter(names) do name
+        occursin(PAYLOAD_FILENAME_PATTERN, name) || return false
+        staging_name = ".tmp-" * chop(name; head = 7, tail = 5)
+        return !ispath(joinpath(dir, staging_name))
     end
 end
 
-function read_string_metadata(f::JLD2.JLDFile, key::String, path_str::String)
-    value = read_metadata(f, key, path_str)
-    if !(value isa AbstractString)
-        throw(
-            StorageFormatError(
-                path_str,
-                "malformed $key metadata: expected String, got $(typeof(value))",
-            ),
-        )
+function prune_payloads(path, digest)
+    dir = dirname(path)
+    try
+        candidates = published_payloads(dir)
+        length(candidates) <= 1 && return nothing
+        # Once the staging file is gone this generation cannot be published
+        # again. Read the current metadata after collecting candidates.
+        io = open_snapshot_file(path)
+        io === nothing && return nothing
+        current = try
+            read_metadata(io, path, digest).payload
+        finally
+            close(io)
+        end
+        for name in candidates
+            name == current && continue
+            remove_cache_file(joinpath(dir, name))
+        end
+    catch err
+        @warn "Failed to identify superseded cache payloads" path exception = (err, catch_backtrace())
     end
-    return String(value)
+    return nothing
 end
 
-function verify_snapshot_metadata(
-        f::JLD2.JLDFile,
-        path_str::String,
-        expected_digest::String,
-    )
-    format_version = read_metadata(f, "format_version", path_str)
-    if !(format_version isa Integer) ||
-            format_version isa Bool ||
-            format_version != FORMAT_VERSION
-        throw(
-            StorageFormatError(
-                path_str,
-                "unsupported format_version $(repr(format_version)) (expected $FORMAT_VERSION)",
-            ),
-        )
+function remove_cache_file(path)
+    try
+        Base.Filesystem.isfile(lstat(path)) && rm(path; force = true)
+    catch err
+        @warn "Failed to remove cache staging file or superseded payload" path exception = (err, catch_backtrace())
     end
+    return nothing
+end
 
-    stored_digest = read_string_metadata(f, "argument_digest", path_str)
-    if stored_digest != expected_digest
-        throw(
-            DigestMismatchError(
-                :argument_digest,
-                path_str,
-                expected_digest,
-                stored_digest,
-            ),
-        )
+function read_metadata(io, path, expected_digest)
+    meta = try
+        JSON.parse(read(io), SnapshotMetadata; unknown_fields = :error)
+    catch err
+        throw(StorageFormatError(path, "malformed metadata.json: $(sprint(showerror, err))"))
     end
-
-    stored_result_type = read_string_metadata(f, "result_type", path_str)
-
-    if !haskey(f, "result")
-        throw(StorageFormatError(path_str, "missing required dataset \"result\""))
+    if meta.format_version !== FORMAT_VERSION
+        throw(StorageFormatError(path, "unsupported format_version $(repr(meta.format_version)) (expected $FORMAT_VERSION)"))
     end
-
-    for key in ("stash_version", "jld2_version", "julia_version")
-        read_string_metadata(f, key, path_str)
+    check_digest(:argument_digest, path, String(expected_digest), meta.argument_digest)
+    check_digest(:metadata_checksum, path, meta.metadata_checksum, metadata_checksum(meta))
+    if !occursin(PAYLOAD_FILENAME_PATTERN, meta.payload)
+        throw(StorageFormatError(path, "invalid payload filename"))
     end
+    return meta
+end
 
-    return stored_result_type
+function check_digest(check, path, expected, actual)
+    actual == expected || throw(DigestMismatchError(check, path, expected, actual))
+    return nothing
+end
+
+function open_snapshot_file(path)
+    try
+        return open(path, "r")
+    catch err
+        is_enoent(err) && return nothing
+        rethrow()
+    end
+end
+
+function read_snapshot(path::String, digest::AbstractString, expected_type::Type = Any; strict::Bool = true)
+    missing_payload = nothing
+    while true
+        io = open_snapshot_file(path)
+        io === nothing && return CacheMiss()
+        meta = try
+            read_metadata(io, path, digest)
+        finally
+            close(io)
+        end
+
+        payload = joinpath(dirname(path), meta.payload)
+        if payload == missing_payload
+            throw(StorageFormatError(payload, "cache payload is missing"))
+        end
+        if check_file_target(payload, "cache payload")
+            io = open_snapshot_file(payload)
+            if io !== nothing
+                try
+                    return read_payload(io, payload, meta, expected_type; strict)
+                finally
+                    close(io)
+                end
+            end
+        end
+        # A reader can pick up metadata just before refresh or invalidate!
+        # retires its payload. Retry against the current metadata.
+        missing_payload = payload
+    end
+    return
 end
 
 # An entry that is intact but whose result cannot be used as the call's return
@@ -148,70 +226,22 @@ function validate_restored_result(
     return Unrestorable(err)
 end
 
-function read_snapshot(
-        path::AbstractString,
-        expected_digest::AbstractString,
-        expected_return_type::Type = Any;
-        strict::Bool = true,
-    )
-    path_str = String(path)
-    return open(path_str, "r") do io
-        read_snapshot(io, path_str, String(expected_digest), expected_return_type; strict)
-    end
-end
-
-# Map an open format-1 snapshot read-only, verify its SHA-256 trailer and
-# metadata before restoring `result`, and validate the restored value. With
-# `strict = false`, an unusable but intact result is returned as `Unrestorable`.
-function read_snapshot(
-        io::IOStream,
-        path_str::String,
-        expected_digest::String,
-        expected_return_type::Type;
-        strict::Bool = true,
-    )
+# Read and verify the payload through one open file so a concurrent refresh
+# cannot change the bytes between verification and restoration.
+function read_payload(io, path, meta, expected_type; strict)
     mapped = Mmap.mmap(io)
-    if length(mapped) <= TRAILER_BYTES
-        throw(
-            StorageFormatError(
-                path_str,
-                "truncated or empty cache entry: expected more than $TRAILER_BYTES bytes, got $(length(mapped))",
-            ),
-        )
-    end
-
-    payload_len = length(mapped) - TRAILER_BYTES
-    payload = @view mapped[1:payload_len]
-    trailer = @view mapped[(payload_len + 1):end]
-    actual_checksum = SHA.sha256(payload)
-    if actual_checksum != trailer
-        throw(
-            DigestMismatchError(
-                :checksum,
-                path_str,
-                bytes2hex(trailer),
-                bytes2hex(actual_checksum),
-            ),
-        )
-    end
-
+    check_digest(:checksum, path, meta.payload_checksum, bytes2hex(SHA.sha256(mapped)))
     f = try
         JLD2.jldopen(mapped, "r")
     catch err
-        throw(
-            StorageFormatError(
-                path_str,
-                "malformed JLD2 payload: $(sprint(showerror, err))",
-            ),
-        )
+        throw(StorageFormatError(path, "malformed JLD2 payload: $(sprint(showerror, err))"))
     end
 
     try
-        stored_result_type = verify_snapshot_metadata(f, path_str, expected_digest)
+        haskey(f, "result") ||
+            throw(StorageFormatError(path, "missing required dataset \"result\""))
         result = f["result"]
-        return validate_restored_result(
-            result, stored_result_type, expected_return_type, path_str, strict,
-        )
+        return validate_restored_result(result, meta.result_type, expected_type, path, strict)
     finally
         close(f)
     end

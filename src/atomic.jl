@@ -31,29 +31,3 @@ function rename_atomic(oldpath::AbstractString, newpath::AbstractString)
     end
     return newpath
 end
-
-# Create parent directories, stage the write in a unique temporary file in the
-# destination directory, and publish via a single replacing `rename`.
-# Cleans up the temporary file on any write or rename failure.
-function publish_atomic(f, dest::AbstractString)
-    dest_path = String(dest)
-    dir = dirname(dest_path)
-    target_dir = isempty(dir) ? "." : dir
-    mkpath(target_dir)
-    tmp_path = create_temp_file(target_dir)
-    published = false
-    try
-        result = f(tmp_path)
-        rename_atomic(tmp_path, dest_path)
-        published = true
-        return result
-    finally
-        if !published
-            try
-                rm(tmp_path; force = true)
-            catch err
-                @warn "Failed to remove temporary cache file" path = tmp_path exception = (err, catch_backtrace())
-            end
-        end
-    end
-end

@@ -137,7 +137,7 @@ try
             @test M.KW_DEFAULTS[] == 3
             @test isfile(p)
             @test exists(M.sim, 5)
-            @test cache_info(M.sim) == Stash.CacheInfo(1, Int64(filesize(p)))
+            @test cache_info(M.sim) == Stash.CacheInfo(1, entry_size(p))
 
             # Refresh re-evaluates defaults once and body once
             @test refresh(M.sim, 5) == 115
@@ -257,7 +257,7 @@ try
         @testset "Open-time absence and concurrent invalidation" begin
             cfg = Stash.resolve_cache_config(M.f_race)
             p = cachepath(M.f_race, 10)
-            digest = splitext(basename(p))[1]
+            digest = entry_digest(p)
 
             # Absent entry -> CacheMiss()
             @test Stash.try_read_entry(cfg, p, digest, Int) isa Stash.CacheMiss
@@ -303,6 +303,20 @@ try
             @test M.EXECS[] == 1
         end
 
+        @testset "Legacy single-file entries are misses" begin
+            path = cachepath(M.compute, 99)
+            legacy = dirname(path) * ".jld2"
+            mkpath(dirname(legacy))
+            write(legacy, "format-1 cache file")
+
+            @test !exists(M.compute, 99)
+            @test_throws Stash.CacheMissError(path) load(M.compute, 99)
+            @test M.compute(99) == 199
+            @test load(M.compute, 99) == 199
+            @test invalidate!(M.compute, 99)
+            @test read(legacy, String) == "format-1 cache file"
+        end
+
         @testset "Broken hits never execute body, and refresh repairs or preserves" begin
             M.EXECS[] = 0
             M.MODE[] = :ok
@@ -311,9 +325,10 @@ try
             @test M.compute(1) == 101
             @test M.EXECS[] == 1
             p1 = cachepath(M.compute, 1)
-            bytes1 = read(p1)
+            payload = payload_for(p1)
+            bytes1 = read(payload)
             bytes1[10] ⊻= 0x01
-            write(p1, bytes1)
+            write(payload, bytes1)
             err_chk = try
                 M.compute(1)
                 nothing
@@ -323,17 +338,18 @@ try
             @test err_chk isa Stash.DigestMismatchError
             @test err_chk.check === :checksum
             @test_throws Stash.DigestMismatchError load(M.compute, 1)
-            @test read(p1) == bytes1
+            @test read(payload) == bytes1
             @test M.EXECS[] == 1
 
             # Refresh repairs damaged regular file without reading it
             @test refresh(M.compute, 1) == 101
             @test M.EXECS[] == 2
+            @test !ispath(payload)
             @test M.compute(1) == 101
             @test M.EXECS[] == 2
 
-            # 2. Truncated file -> StorageFormatError, body never runs
-            write(p1, UInt8[1, 2, 3])
+            # 2. Truncated sidecar -> StorageFormatError, body never runs
+            write(p1, "{truncated")
             @test_throws Stash.StorageFormatError M.compute(1)
             @test M.EXECS[] == 2
             @test refresh(M.compute, 1) == 101
@@ -358,7 +374,7 @@ try
 
             # 4. Incompatible result type: @stash recomputes and replaces the entry,
             # while load stays strict and leaves it untouched.
-            digest1 = splitext(basename(p1))[1]
+            digest1 = entry_digest(p1)
             Stash.write_snapshot(p1, digest1, "wrong-type")
             wrong_bytes = read(p1)
             err_type = try
@@ -387,13 +403,12 @@ try
             # 6. Failed refresh preserves previous good entry (ValueTypeError on write)
             @test M.flex(5) == 6
             pf = cachepath(M.flex, 5)
+            old_files = readdir(dirname(pf))
             M.MODE[] = :bad_ret
             @test_throws Stash.ValueTypeError refresh(M.flex, 5)
             M.MODE[] = :ok
             @test M.flex(5) == 6 # still hits previous good entry
-            # No leftover temp files in version directory
-            ver_dir = dirname(pf)
-            @test readdir(ver_dir) == [basename(pf)]
+            @test readdir(dirname(pf)) == old_files == sort([basename(pf), basename(payload_for(pf))])
 
             # 7. Symlink or directory at entry path -> StorageFormatError on call and refresh
             @test M.compute(3) == 103
@@ -414,6 +429,16 @@ try
             @test_throws Stash.StorageFormatError refresh(M.compute, 3)
             @test_throws Stash.StorageFormatError exists(M.compute, 3)
             @test_throws Stash.StorageFormatError invalidate!(M.compute, 3)
+
+            # Published metadata with a missing payload is an error, not a miss.
+            @test M.compute(4) == 104
+            saved_execs = M.EXECS[]
+            p4 = cachepath(M.compute, 4)
+            rm(payload_for(p4))
+            @test exists(M.compute, 4)
+            @test_throws Stash.StorageFormatError M.compute(4)
+            @test_throws Stash.StorageFormatError load(M.compute, 4)
+            @test M.EXECS[] == saved_execs
         end
     end
 finally

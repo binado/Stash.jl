@@ -19,14 +19,14 @@ function _mock_cached_fn end
                 p1 = cd(dir1) do
                     Stash.cachepath(cfg, DIGEST_A)
                 end
-                @test p1 == joinpath(realpath(dir1), ".stash", "MyMod.sim", "2", "$(DIGEST_A).jld2")
+                @test p1 == joinpath(realpath(dir1), ".stash", "MyMod.sim", "2", DIGEST_A, "metadata.json")
                 # No I/O during path construction.
                 @test !ispath(joinpath(dir1, ".stash"))
 
                 p2 = cd(dir2) do
                     Stash.cachepath(cfg, DIGEST_A)
                 end
-                @test p2 == joinpath(realpath(dir2), ".stash", "MyMod.sim", "2", "$(DIGEST_A).jld2")
+                @test p2 == joinpath(realpath(dir2), ".stash", "MyMod.sim", "2", DIGEST_A, "metadata.json")
                 @test p1 != p2
                 @test !ispath(joinpath(dir2, ".stash"))
 
@@ -35,7 +35,7 @@ function _mock_cached_fn end
                 p_abs = cd(dir2) do
                     Stash.cachepath(abs_cfg, DIGEST_B)
                 end
-                @test p_abs == joinpath(abs_root, "MyMod.sim", "1", "$(DIGEST_B).jld2")
+                @test p_abs == joinpath(abs_root, "MyMod.sim", "1", DIGEST_B, "metadata.json")
                 @test !ispath(abs_root)
             end
         end
@@ -76,7 +76,7 @@ function _mock_cached_fn end
             @test Stash.exists(cfg, DIGEST_A)
             @test !Stash.exists(cfg, DIGEST_B)
             @test Stash.invalidate!(cfg, DIGEST_A)
-            @test !ispath(p)
+            @test !ispath(dirname(p))
             @test !Stash.exists(cfg, DIGEST_A)
             @test !Stash.invalidate!(cfg, DIGEST_A)
         end
@@ -129,12 +129,14 @@ function _mock_cached_fn end
             target_file = joinpath(root, "target.jld2")
             write(target_file, "data")
             sym_entry = Stash.cachepath(cfg, DIGEST_A)
+            mkpath(dirname(sym_entry))
             symlink(target_file, sym_entry)
             @test_throws Stash.StorageFormatError Stash.exists(cfg, DIGEST_A)
             @test_throws Stash.StorageFormatError Stash.invalidate!(cfg, DIGEST_A)
             @test islink(sym_entry)
 
             broken_entry = Stash.cachepath(cfg, DIGEST_B)
+            mkpath(dirname(broken_entry))
             symlink(joinpath(root, "missing_target"), broken_entry)
             @test_throws Stash.StorageFormatError Stash.exists(cfg, DIGEST_B)
             @test_throws Stash.StorageFormatError Stash.invalidate!(cfg, DIGEST_B)
@@ -148,6 +150,7 @@ function _mock_cached_fn end
 
             if Sys.isunix()
                 fifo_entry = Stash.cachepath(cfg, DIGEST_D)
+                mkpath(dirname(fifo_entry))
                 run(`mkfifo $fifo_entry`)
                 @test_throws Stash.StorageFormatError Stash.exists(cfg, DIGEST_D)
                 @test_throws Stash.StorageFormatError Stash.invalidate!(cfg, DIGEST_D)
@@ -171,8 +174,10 @@ function _mock_cached_fn end
             # Valid entries in v1
             e1 = Stash.cachepath(cfg_v1, DIGEST_A)
             e2 = Stash.cachepath(cfg_v1, DIGEST_B)
-            write(e1, "12345")       # 5 bytes
-            write(e2, "1234567890")  # 10 bytes
+            Stash.write_snapshot(e1, DIGEST_A, [1, 2, 3])
+            Stash.write_snapshot(e2, DIGEST_B, "second result")
+            orphan = joinpath(dirname(e1), "result-0123456789abcdef.jld2")
+            write(orphan, "orphan")
 
             # Unrelated neighbors in v1
             note = joinpath(v1_dir, "notes.txt")
@@ -187,41 +192,43 @@ function _mock_cached_fn end
             staged_file = staged_io[1]
             close(staged_io[2])
             write(staged_file, "mktemp-style neighbor")
-            # 69 bytes like an entry, but byte 64 falls inside a multibyte character.
-            multibyte = joinpath(v1_dir, "\u00e9"^32 * ".jld2")
-            write(multibyte, "multibyte")
+            # A path with the right byte length but non-hex characters.
+            multibyte = joinpath(v1_dir, "\u00e9"^32)
+            mkdir(multibyte)
             tmp_suffix = joinpath(v1_dir, "$(DIGEST_A).jld2.tmp")
             write(tmp_suffix, "temp suffix")
 
             # Symlink and subdirectory in v1 with valid entry-like names
             sym_target = joinpath(root, "external.jld2")
             write(sym_target, "external")
-            sym_neighbor = Stash.cachepath(cfg_v1, DIGEST_C)
-            symlink(sym_target, sym_neighbor)
+            sym_neighbor = dirname(Stash.cachepath(cfg_v1, DIGEST_C))
+            symlink(dirname(e1), sym_neighbor)
             broken_neighbor = Stash.cachepath(cfg_v1, DIGEST_D)
+            mkpath(dirname(broken_neighbor))
             symlink(joinpath(root, "missing"), broken_neighbor)
-            sub_dir = Stash.cachepath(cfg_v1, DIGEST_E)
+            sub_dir = dirname(Stash.cachepath(cfg_v1, DIGEST_E))
             mkpath(sub_dir)
             sub_file = joinpath(sub_dir, "inner.txt")
             write(sub_file, "inner")
 
             if Sys.isunix()
                 fifo_neighbor = Stash.cachepath(cfg_v1, DIGEST_F)
+                mkpath(dirname(fifo_neighbor))
                 run(`mkfifo $fifo_neighbor`)
             end
 
             # Entries in other version and other namespace
             v2_entry = Stash.cachepath(cfg_v2, DIGEST_A)
-            write(v2_entry, "version 2")
+            Stash.write_snapshot(v2_entry, DIGEST_A, "version 2")
             other_ns_entry = Stash.cachepath(cfg_other_ns, DIGEST_A)
-            write(other_ns_entry, "other namespace")
+            Stash.write_snapshot(other_ns_entry, DIGEST_A, "other namespace")
 
             info = Stash.cache_info(cfg_v1)
-            @test info == Stash.CacheInfo(2, Int64(15))
+            @test info == Stash.CacheInfo(2, entry_size(e1) + entry_size(e2) + filesize(orphan))
 
             @test Stash.clear!(cfg_v1) === nothing
-            @test !ispath(e1)
-            @test !ispath(e2)
+            @test !ispath(dirname(e1))
+            @test !ispath(dirname(e2))
             @test Stash.cache_info(cfg_v1) == Stash.CacheInfo(0, Int64(0))
 
             # Everything else preserved
@@ -230,7 +237,7 @@ function _mock_cached_fn end
             @test isfile(upper_jld2)
             @test isfile(tmp_file)
             @test isfile(staged_file)
-            @test isfile(multibyte)
+            @test isdir(multibyte)
             @test isfile(tmp_suffix)
             @test islink(sym_neighbor)
             @test isfile(sym_target)

@@ -27,7 +27,7 @@ load(simulate, x; seed = 42)        # read the cached result or throw Stash.Cach
 @from_cache simulate(x; seed = 42)   # same read using ordinary call syntax
 refresh(simulate, x)                # recompute and atomically replace on success
 exists(simulate, x)                 # Bool, presence only (does not read contents)
-cachepath(simulate, x)              # String, no filesystem access by Stash
+cachepath(simulate, x)              # metadata.json path without touching disk
 invalidate!(simulate, x)            # Bool, true if removed
 cache_info(simulate)                # Stash.CacheInfo(entries, size_bytes)
 clear!(simulate)                    # remove all entries for the current version
@@ -105,16 +105,23 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
 
 ## Storage, versioning, and safety
 
-- **Layout:** `<directory>/<namespace>/<version>/<64-hex-sha256>.jld2`, stored
-  as a format-1 JLD2 file with a 32-byte raw SHA-256 trailer.
+- **Layout** — Each entry occupies
+  `<directory>/<namespace>/<version>/<64-hex-sha256>/`. The `metadata.json`
+  sidecar identifies the current JLD2 payload and stores its checksum and the
+  entry metadata. The payload contains only the `result` dataset and opens
+  directly with JLD2. `cachepath` returns the path to `metadata.json`.
+  `invalidate!` and `clear!` remove whole digest directories, which are reserved
+  for Stash files. Legacy single-file entries remain on disk and are treated as
+  cache misses.
 - **Manual versioning:** You own invalidation. Bump `version` whenever the
   function body, its dependencies, external data, `Stash.cachekey` projections,
   or stored result types change.
-- **Failure preservation:** Entries are published atomically via a temporary
-  file and rename. A failed `refresh` or failed read never overwrites or deletes
-  an existing good entry, and a corrupt entry never silently recomputes. A `@stash` call does recompute
-  and replace an intact entry whose result type cannot be rebuilt or no longer
-  matches the inferred return type; `load` and `@from_cache` throw instead.
+- **Failure preservation** — Stash atomically replaces `metadata.json` once
+  the new payload is ready. Failed refreshes and failed reads preserve existing
+  good entries. Stash checks the metadata and payload before restoring the
+  result. A `@stash` call recomputes and replaces an intact entry whose result
+  type cannot be rebuilt or no longer matches the inferred return type.
+  `load` and `@from_cache` throw for those entries.
 - **Restoration:** Load the packages defining your result types before reading
   entries. If a restoration hook fails, Stash propagates the error, even when
   the hook tried to open a missing file.
@@ -128,10 +135,10 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
 
 All Stash-specific errors subtype `Stash.StashError`:
 
-- `Stash.CacheMissError`: `load` found no entry. Its `path` field identifies the expected file.
+- `Stash.CacheMissError`: `load` found no entry. Its `path` field identifies the expected `metadata.json`.
 - `Stash.ValueTypeError`: unsupported argument, `Stash.cachekey` cycle/projection,
   or forbidden top-level return value (`Function`, `Ptr`, `IO`, `Task`, `Module`).
 - `Stash.StorageFormatError`: unsafe path (e.g. symlink), malformed/truncated
   file, unsupported format version, or incompatible restored type.
-- `Stash.DigestMismatchError`: `:checksum` trailer or `:argument_digest`
-  mismatch.
+- `Stash.DigestMismatchError`: payload (`:checksum`), metadata
+  (`:metadata_checksum`), or argument digest (`:argument_digest`) mismatch.

@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   throws `Stash.CacheMissError` if the entry is absent.
 - `@from_cache f(x)` is shorthand for `load(f, x)`.
 
+### Changed
+
+- Store each entry in a digest directory with a result-only JLD2 payload and
+  a checksummed `metadata.json` sidecar. `cachepath` returns the sidecar
+  path. Calls with legacy single-file entries populate the new format on
+  first use.
+
 ### Fixed
 
 - Stop comparing the stored `result_type` string with `typeof(result)` on restore.

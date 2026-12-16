@@ -52,11 +52,12 @@ end
 """
     DigestMismatchError <: StashError
 
-Raised when a stored entry fails its SHA-256 trailer (`:checksum`) or embedded
-call digest (`:argument_digest`) verification.
+Raised when a stored entry fails verification of its payload SHA-256
+(`:checksum`), metadata SHA-256 (`:metadata_checksum`), or call digest
+(`:argument_digest`).
 
 Fields:
-- `check::Symbol`: `:checksum` or `:argument_digest`.
+- `check::Symbol`: `:checksum`, `:metadata_checksum`, or `:argument_digest`.
 - `path::String`: filesystem path of the entry.
 - `expected::String`: expected lowercase hex digest.
 - `actual::String`: observed lowercase hex digest.

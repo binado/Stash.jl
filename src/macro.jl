@@ -102,17 +102,7 @@ function try_read_entry(
         strict::Bool = true,
     )
     check_entry_target(cfg, digest) || return CacheMiss()
-    io = try
-        open(path, "r")
-    catch err
-        is_enoent(err) && return CacheMiss()
-        rethrow()
-    end
-    try
-        return read_snapshot(io, path, digest, expected_type; strict)
-    finally
-        close(io)
-    end
+    return read_snapshot(path, digest, expected_type; strict)
 end
 
 @inline retained_pairs(retained::Tuple) = map(kv -> kv[1] => kv[2], retained)
@@ -131,7 +121,7 @@ function stash_call(
     hit = try_read_entry(cfg, path, digest, T; strict = false)
     if hit isa Union{CacheMiss, Unrestorable}
         result = impl(args...)
-        publish_atomic(tmp -> write_snapshot(tmp, digest, result), path)
+        write_snapshot(path, digest, result)
         return result
     end
     return hit::T
