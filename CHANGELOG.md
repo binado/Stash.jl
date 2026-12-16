@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Store each entry in a digest directory with a result-only JLD2 payload and
   a checksummed `metadata.json` sidecar. `cachepath` returns the sidecar
   path.
+- Cache keys use a self-delimiting encoding (`Stash.key.v2`) instead of
+  length-framed composites. Every key changes: existing entries are no longer
+  found, so each call recomputes once, and old entry directories stay on disk
+  until the cache is cleared.
 
 ### Fixed
 

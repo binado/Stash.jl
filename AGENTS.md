@@ -3,7 +3,7 @@
 - Stash.jl persistently memoizes deterministic functions on disk. The design
   decisions live in the GitHub design issue; keep the README contract in sync.
 - Keep argument hashing, storage, cache entries, and macro expansion separate.
-- Hash arguments with the strict, length-framed SHA-256 encoder only. Never use
+- Hash arguments with the strict, self-delimiting SHA-256 encoder only. Never use
   `Base.hash` or `Serialization` for cache keys.
 - Users extend hashing by adding `Stash.cachekey` methods, never by touching the
   hasher. Do not hash structs implicitly.
