@@ -3,10 +3,16 @@
 - Stash.jl persistently memoizes deterministic functions on disk. The design
   decisions live in the GitHub design issue; keep the README contract in sync.
 - Keep argument hashing, storage, cache entries, and macro expansion separate.
-- Hash arguments with the strict, self-delimiting SHA-256 encoder only. Never use
-  `Base.hash` or `Serialization` for cache keys.
-- Users extend hashing by adding `Stash.cachekey` methods, never by touching the
-  hasher. Do not hash structs implicitly.
+- Cache keys must not let two calls that could return different results share a
+  key: a cache miss is acceptable, a wrong result is not. The current design
+  meets this with a strict, self-delimiting SHA-256 encoder that rejects unknown
+  types; users extend it with `Stash.cachekey`, and structs are not hashed
+  implicitly. `Base.hash` (64-bit, not stable across Julia versions) and
+  `Serialization` (version-dependent bytes) do not meet it.
+- These hashing choices are design decisions, not fixed rules. Propose changes,
+  such as another hashing library or implicit struct hashing, in the design
+  issue with their trade-offs, and update the README, golden digests and this
+  file together.
 - Cached calls must infer the same return type as the uncached function.
 - Publish entries atomically (temporary file in the version directory, then
   rename). Never silently recompute on corrupt entries (bad checksum, digest or format).
