@@ -138,16 +138,6 @@ function validate_restored_result(
         )
     end
 
-    actual_result_type = string(typeof(result))
-    if actual_result_type != stored_result_type
-        throw(
-            StorageFormatError(
-                path_str,
-                "restored result type $(actual_result_type) does not match stored result_type $(stored_result_type); bump the cache version if the type definition changed",
-            ),
-        )
-    end
-
     if !(result isa expected_return_type)
         throw(
             StorageFormatError(
