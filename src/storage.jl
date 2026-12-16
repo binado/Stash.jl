@@ -5,7 +5,6 @@ using Random: randstring
 
 const FORMAT_VERSION = Int64(2)
 const METADATA_FILENAME = "metadata.json"
-const STASH_VERSION = string(pkgversion(@__MODULE__))
 const JLD2_VERSION = string(pkgversion(JLD2))
 const PAYLOAD_FILENAME_PATTERN = r"\Aresult-[a-zA-Z0-9]{16}\.jld2\z"
 
@@ -40,7 +39,9 @@ end
 
 function snapshot_metadata(argument_digest, result, payload)
     fields = (
-        String(argument_digest), string(typeof(result)), STASH_VERSION, JLD2_VERSION,
+        # The package version is read here, not stored in a precompile-time constant,
+        # so a version-only release is not frozen as the previous version.
+        String(argument_digest), string(typeof(result)), string(pkgversion(@__MODULE__)), JLD2_VERSION,
         string(VERSION), basename(payload), bytes2hex(open(SHA.sha256, payload, "r")),
     )
     return SnapshotMetadata(FORMAT_VERSION, fields..., metadata_checksum(FORMAT_VERSION, fields...))
