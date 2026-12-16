@@ -356,20 +356,25 @@ try
             @test refresh(M.compute, 1) == 101
             @test M.EXECS[] == 5
 
-            # 4. Incompatible result type -> StorageFormatError with version-bump hint
+            # 4. Incompatible result type: @stash recomputes and replaces the entry,
+            # while load stays strict and leaves it untouched.
             digest1 = splitext(basename(p1))[1]
             Stash.write_snapshot(p1, digest1, "wrong-type")
+            wrong_bytes = read(p1)
             err_type = try
-                M.compute(1)
+                load(M.compute, 1)
                 nothing
             catch e
                 e
             end
             @test err_type isa Stash.StorageFormatError
             @test occursin("version", lowercase(err_type.message))
-            @test_throws Stash.StorageFormatError load(M.compute, 1)
+            @test read(p1) == wrong_bytes
             @test M.EXECS[] == 5
-            @test refresh(M.compute, 1) == 101
+            @test M.compute(1) == 101
+            @test M.EXECS[] == 6
+            @test load(M.compute, 1) == 101
+            @test M.compute(1) == 101
             @test M.EXECS[] == 6
 
             # 5. Failed refresh preserves previous good entry (user exception)

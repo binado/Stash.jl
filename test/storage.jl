@@ -389,23 +389,17 @@ end
 
     @testset "Incompatible types (re-signed inner fixtures)" begin
         mktempdir() do dir
-            # Stored result_type string does not match typeof(result).
-            type_str_path = joinpath(dir, "type_str_mismatch.jld2")
+            # The stored result_type string is informational: JLD2 rebuilds the
+            # concrete type, so a different module prefix (e.g. Pluto vs script)
+            # must not invalidate the entry.
+            type_str_path = joinpath(dir, "type_str_differs.jld2")
             write_signed_fixture(type_str_path) do f
                 f["format_version"] = 1
                 f["argument_digest"] = digest_a
-                f["result_type"] = "Float64"
+                f["result_type"] = "var\"workspace#3\".Foo"
                 f["result"] = 42
             end
-            err1 = try
-                Stash.read_snapshot(type_str_path, digest_a, Any)
-                nothing
-            catch e
-                e
-            end
-            @test err1 isa Stash.StorageFormatError
-            @test err1.path == type_str_path
-            @test occursin("version", lowercase(err1.message))
+            @test Stash.read_snapshot(type_str_path, digest_a, Int) === 42
 
             # Value outside inferred return type.
             inferred_path = joinpath(dir, "inferred_mismatch.jld2")
@@ -419,6 +413,11 @@ end
             @test err2 isa Stash.StorageFormatError
             @test err2.path == inferred_path
             @test occursin("version", lowercase(err2.message))
+
+            # Non-strict readers report the same problem without throwing.
+            soft = Stash.read_snapshot(inferred_path, digest_a, Float64; strict = false)
+            @test soft isa Stash.Unrestorable
+            @test soft.error.path == inferred_path
         end
     end
 
@@ -455,6 +454,9 @@ end
                 @test err isa Stash.StorageFormatError
                 @test err.path == path
                 @test occursin("version", lowercase(err.message))
+
+                soft = Stash.read_snapshot(path, digest_a, Any; strict = false)
+                @test soft isa Stash.Unrestorable
             end
         end
     end

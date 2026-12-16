@@ -112,7 +112,9 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
   or stored result types change.
 - **Failure preservation:** Entries are published atomically via a temporary
   file and rename. A failed `refresh` or failed read never overwrites or deletes
-  an existing good entry, and a broken entry never silently recomputes.
+  an existing good entry, and a corrupt entry never silently recomputes. A `@stash` call does recompute
+  and replace an intact entry whose result type cannot be rebuilt or no longer
+  matches the inferred return type; `load` and `@from_cache` throw instead.
 - **Restoration:** Load the packages defining your result types before reading
   entries. If a restoration hook fails, Stash propagates the error, even when
   the hook tried to open a missing file.

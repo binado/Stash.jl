@@ -101,10 +101,14 @@ Entries are stored at `<directory>/<namespace>/<version>/<sha256>.jld2` with a
 32-byte SHA-256 trailer and published atomically. A failed `refresh` preserves
 any existing good entry, and a corrupted entry raises `Stash.StashError`
 (`Stash.ValueTypeError`, `Stash.StorageFormatError`, or
-`Stash.DigestMismatchError`) rather than silently recomputing. Checksums detect
+`Stash.DigestMismatchError`) rather than silently recomputing.
+An intact entry whose type cannot be rebuilt (for example, the defining module
+is not loaded) or no longer matches the inferred return type is recomputed and
+replaced by a `@stash` call, while `load` and `@from_cache` throw
+`Stash.StorageFormatError`. Checksums detect
 accidental corruption only; always use a trusted cache root.
 
-Only a missing entry triggers automatic computation. Errors raised by
+Only a missing or unrestorable entry triggers automatic computation. Errors raised by
 restoration hooks propagate to the caller, including missing-file errors.
 
 ## License

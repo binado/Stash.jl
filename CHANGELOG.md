@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Stop comparing the stored `result_type` string with `typeof(result)` on restore.
+  It differed between Pluto and scripts for the same type, and JLD2 already
+  rejects types it cannot rebuild.
+- A `@stash` call recomputes and replaces an intact entry whose result cannot be
+  restored (unrebuildable type or failed return-type check) instead of raising;
+  `load` and `@from_cache` still throw `Stash.StorageFormatError`.
 - Preserve Julia dispatch for cache operations, including calls with defaults
   and keywords and methods defined in precompiled packages.
 - Keep a failed restoration from triggering recomputation when a hook opens a

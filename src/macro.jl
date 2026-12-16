@@ -98,7 +98,8 @@ function try_read_entry(
         cfg::CacheConfig,
         path::String,
         digest::String,
-        expected_type::Type,
+        expected_type::Type;
+        strict::Bool = true,
     )
     check_entry_target(cfg, digest) || return CacheMiss()
     io = try
@@ -108,7 +109,7 @@ function try_read_entry(
         rethrow()
     end
     try
-        return read_snapshot(io, path, digest, expected_type)
+        return read_snapshot(io, path, digest, expected_type; strict)
     finally
         close(io)
     end
@@ -127,8 +128,8 @@ function stash_call(
     digest = call_digest(cfg, signature, retained_pairs(retained))
     path = entry_path(cfg, digest)
     T = infer_return_type(impl, A)
-    hit = try_read_entry(cfg, path, digest, T)
-    if hit isa CacheMiss
+    hit = try_read_entry(cfg, path, digest, T; strict = false)
+    if hit isa Union{CacheMiss, Unrestorable}
         result = impl(args...)
         publish_atomic(tmp -> write_snapshot(tmp, digest, result), path)
         return result

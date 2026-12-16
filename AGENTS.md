@@ -9,7 +9,10 @@
   hasher. Do not hash structs implicitly.
 - Cached calls must infer the same return type as the uncached function.
 - Publish entries atomically (temporary file in the version directory, then
-  rename). Never silently recompute on corrupt, stale, or mismatched entries.
+  rename). Never silently recompute on corrupt entries (bad checksum, digest or format).
+  A `@stash` call recomputes only on a missing entry or an intact entry whose
+  result cannot be restored as the inferred return type; `load` and
+  `@from_cache` stay strict and throw.
 - Use Julia-style docstrings on public APIs, Runic formatting, and Conventional Commits.
 - Run `Pkg.test()` for changes and add a regression test with every fix.
 - Use a non-main branch and open a focused pull request when a remote is configured.
