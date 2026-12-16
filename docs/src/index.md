@@ -111,8 +111,7 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
   entry metadata. The payload contains only the `result` dataset and opens
   directly with JLD2. `cachepath` returns the path to `metadata.json`.
   `invalidate!` and `clear!` remove whole digest directories, which are reserved
-  for Stash files. Legacy single-file entries remain on disk and are treated as
-  cache misses.
+  for Stash files.
 - **Manual versioning:** You own invalidation. Bump `version` whenever the
   function body, its dependencies, external data, `Stash.cachekey` projections,
   or stored result types change.

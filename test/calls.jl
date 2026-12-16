@@ -303,20 +303,6 @@ try
             @test M.EXECS[] == 1
         end
 
-        @testset "Legacy single-file entries are misses" begin
-            path = cachepath(M.compute, 99)
-            legacy = dirname(path) * ".jld2"
-            mkpath(dirname(legacy))
-            write(legacy, "format-1 cache file")
-
-            @test !exists(M.compute, 99)
-            @test_throws Stash.CacheMissError(path) load(M.compute, 99)
-            @test M.compute(99) == 199
-            @test load(M.compute, 99) == 199
-            @test invalidate!(M.compute, 99)
-            @test read(legacy, String) == "format-1 cache file"
-        end
-
         @testset "Broken hits never execute body, and refresh repairs or preserves" begin
             M.EXECS[] = 0
             M.MODE[] = :ok

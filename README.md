@@ -116,9 +116,6 @@ accidental corruption only; always use a trusted cache root.
 Only a missing or unrestorable entry triggers automatic computation. Errors raised by
 restoration hooks propagate to the caller, including missing-file errors.
 
-Legacy single-file `<sha256>.jld2` entries stay on disk. Stash treats calls
-with only a legacy entry as cache misses and writes the new format on first use.
-
 ## License
 
 MIT. See [LICENSE](LICENSE).
