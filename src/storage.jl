@@ -74,7 +74,10 @@ function write_snapshot(path::String, digest::AbstractString, result)
                 JSON.json(io, meta; pretty = 2)
                 println(io)
             end
-            rename_atomic(tmp, path)
+            # A single rename(2)/MoveFileEx call that atomically replaces `path`.
+            # Not `mv(...; force = true)`: its fallback removes the destination
+            # and copies, which is not atomic.
+            Base.Filesystem.rename(tmp, path)
             published = true
         catch err
             is_enoent(err) && !ispath(tmp) && continue

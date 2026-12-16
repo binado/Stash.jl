@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Require Julia 1.12. On 1.11, `Base.Filesystem.rename` falls back to copy and
+  remove, which is not atomic. Entries are now published with the public
+  `Base.Filesystem.rename` instead of a direct `jl_fs_rename` ccall.
 - Store each entry in a digest directory with a result-only JLD2 payload and
   a checksummed `metadata.json` sidecar. `cachepath` returns the sidecar
   path.

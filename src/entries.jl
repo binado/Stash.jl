@@ -200,7 +200,7 @@ function remove_entry_dir(dir)
     # recreate the digest directory while the detached files are removed.
     return mktempdir(dirname(dir); prefix = ".tmp-") do tmp
         try
-            rename_atomic(dir, joinpath(tmp, "entry"))
+            Base.Filesystem.rename(dir, joinpath(tmp, "entry"))
         catch err
             is_enoent(err) && return false
             rethrow()
