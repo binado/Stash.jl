@@ -75,58 +75,6 @@ function bind_call(f::Function, args...; kwargs...)
     return binder(args...; kwargs...)::BoundCall
 end
 
-struct CacheMiss end
-
-# `Core.Compiler.return_type` is not public API, but its use here is sound: the
-# result may only over-approximate the true return type (e.g. `Any` when
-# inference gives up), and it is only used for `isa` checks and type assertions
-# on values that were actually produced, never to skip or alter computation.
-@inline function infer_return_type(f::F, ::Type{A}) where {F, A <: Tuple}
-    return Core.Compiler.return_type(f, A)
-end
-
-function is_enoent(err)
-    if err isa SystemError
-        return err.errnum == Base.Libc.ENOENT
-    elseif err isa Base.IOError
-        return err.code == Base.UV_ENOENT
-    end
-    return false
-end
-
-function try_read_entry(
-        cfg::CacheConfig,
-        path::String,
-        digest::String,
-        expected_type::Type;
-        strict::Bool = true,
-    )
-    check_entry_target(cfg, digest) || return CacheMiss()
-    return read_snapshot(path, digest, expected_type; strict)
-end
-
-@inline retained_pairs(retained::Tuple) = map(kv -> kv[1] => kv[2], retained)
-
-function stash_call(
-        f::F,
-        impl::Impl,
-        signature::String,
-        retained::R,
-        args::A,
-    ) where {F, Impl, R <: Tuple, A <: Tuple}
-    cfg = resolve_cache_config(f)
-    digest = call_digest(cfg, signature, retained_pairs(retained))
-    path = entry_path(cfg, digest)
-    T = infer_return_type(impl, A)
-    hit = try_read_entry(cfg, path, digest, T; strict = false)
-    if hit isa Union{CacheMiss, Unrestorable}
-        result = impl(args...)
-        write_snapshot(path, digest, result)
-        return result
-    end
-    return hit::T
-end
-
 struct DefaultNamespace end
 
 function prepare_declaration(f, directory, namespace, version)
@@ -449,15 +397,8 @@ function retained_exprs(pos_specs, kw_specs)
     return Expr(:tuple, pair_exprs...), Expr(:tuple, bound_exprs...)
 end
 
-# `local ret = filter_retained(mask, retained)`, shared by binder and wrapper bodies.
-function retained_binding_expr(syms, retained_tuple_expr)
-    return :(
-        local $(syms.ret) = $(GlobalRef(Stash, :filter_retained))(
-            $(syms.mask),
-            $(retained_tuple_expr),
-        )
-    )
-end
+# Only retained arguments are passed to the digest encoder.
+retained_arguments_expr(mask, args) = :($(GlobalRef(Stash, :filter_retained))($mask, $args))
 
 function impl_definition_expr(def, all_specs, whereparams, syms)
     impl_args = Any[param_impl_expr(p) for p in all_specs]
@@ -467,11 +408,10 @@ end
 
 function binder_definition_expr(pos_specs, kw_specs, whereparams, syms, sig_desc, retained_tuple_expr, bound_tuple_expr)
     body = quote
-        $(retained_binding_expr(syms, retained_tuple_expr))
         return $(GlobalRef(Stash, :BoundCall))(
             $(syms.impl),
             $(sig_desc),
-            $(syms.ret),
+            $(retained_arguments_expr(syms.mask, retained_tuple_expr)),
             $(bound_tuple_expr),
         )
     end
@@ -482,12 +422,11 @@ end
 
 function wrapper_definition_expr(name, pos_specs, kw_specs, whereparams, syms, sig_desc, retained_tuple_expr, bound_tuple_expr)
     body = quote
-        $(retained_binding_expr(syms, retained_tuple_expr))
         return $(GlobalRef(Stash, :stash_call))(
             $(syms.target),
             $(syms.impl),
             $(sig_desc),
-            $(syms.ret),
+            $(retained_arguments_expr(syms.mask, retained_tuple_expr)),
             $(bound_tuple_expr),
         )
     end
@@ -607,7 +546,6 @@ function expand_definition(opts, def, mod::Module)
         mask = gensym(:stash_mask),
         before = gensym(:stash_before),
         cfg = gensym(:stash_cfg),
-        ret = gensym(:stash_ret),
     )
     retained_tuple, bound_tuple = retained_exprs(pos_specs, kw_specs)
 

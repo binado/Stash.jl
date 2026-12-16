@@ -76,6 +76,7 @@ end
             push!(LOAD_PATH, ARGS[1])
             using ProcessFixturePkg
             using Stash
+            using Stash: refresh, exists, cachepath, invalidate!, cache_info, clear!
 
             const CACHE_ROOT = ARGS[2]
             const MODE = ARGS[3]

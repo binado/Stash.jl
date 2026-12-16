@@ -334,50 +334,16 @@ end
 # Call envelope
 #
 
-function encode_argument!(enc::DigestEncoder, name, val)
-    name_str = name isa Symbol ? String(name) : String(name::AbstractString)
-    feed_utf8!(enc, name_str)
-    encode!(enc, val, ValuePath(Symbol(name_str)))
-    return nothing
-end
-
-function encode_bound_args!(enc::DigestEncoder, bound_args::NamedTuple)
-    feed_u64!(enc, length(bound_args))
-    for (name, val) in pairs(bound_args)
-        encode_argument!(enc, name, val)
-    end
-    return nothing
-end
-
-function encode_bound_args!(enc::DigestEncoder, bound_args::Union{Tuple, AbstractVector})
-    feed_u64!(enc, length(bound_args))
-    for item in bound_args
-        item isa Pair ||
-            throw(ArgumentError("bound_args elements must be name => value pairs"))
-        encode_argument!(enc, item.first, item.second)
-    end
-    return nothing
-end
-
-function call_digest(
-        config::CacheConfig,
-        method_sig::AbstractString,
-        bound_args,
-    )
-    return call_digest(config.namespace, config.version, method_sig, bound_args)
-end
-
-function call_digest(
-        namespace::AbstractString,
-        version::AbstractString,
-        method_sig::AbstractString,
-        bound_args,
-    )
+function call_digest(config::CacheConfig, method_sig::AbstractString, bound_args::Tuple)
     enc = DigestEncoder()
     feed_utf8!(enc, KEY_FORMAT_ID)
-    feed_utf8!(enc, namespace)
-    feed_utf8!(enc, version)
+    feed_utf8!(enc, config.namespace)
+    feed_utf8!(enc, config.version)
     feed_utf8!(enc, method_sig)
-    encode_bound_args!(enc, bound_args)
+    feed_u64!(enc, length(bound_args))
+    for (name, val) in bound_args
+        feed_utf8!(enc, String(name))
+        encode!(enc, val, ValuePath(name))
+    end
     return bytes2hex(SHA.digest!(enc.ctx))
 end

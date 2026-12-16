@@ -17,9 +17,10 @@
   file together.
 - Cached calls must infer the same return type as the uncached function.
 - Readers must never see a partially written entry, and a damaged entry must be
-  reported rather than hidden. The current design publishes atomically
-  (temporary file in the version directory, then rename) and throws on a bad
-  checksum, digest or format instead of recomputing, because silent
+  reported rather than hidden. The current design writes a generation-specific
+  payload in the digest directory, then atomically renames staged metadata
+  over `metadata.json` to publish it. A bad checksum, digest or format throws
+  instead of recomputing, because silent
   recomputation would mask disk faults, races and hashing bugs. A `@stash` call
   recomputes only on a missing entry or an intact entry whose result cannot be
   restored as the inferred return type (for example after a type changed);

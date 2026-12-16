@@ -4,121 +4,91 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![code style: runic](https://img.shields.io/badge/code_style-%E1%9A%B1%E1%9A%A2%E1%9A%BE%E1%9B%81%E1%9A%B2-black)](https://github.com/fredrikekre/Runic.jl)
 
-Persistent disk memoization for deterministic Julia functions.
-
-## Usage
-
-### Single cached method (inline form)
+Stash saves the results of Julia functions to disk so you can reuse them after
+restarting Julia or rerunning a notebook.
 
 ```julia
 using Stash
 
-@stash directory="results" version="2" ignore=(:workers,) function simulate(
-    x;
-    seed = 42,
-    workers = 4,
-)
-    return (samples = x .* seed, total = sum(x))
-end
+@stash sum_squares(x) = sum(abs2, x)
 
-x = [1.0, 2.0]
-simulate(x)                         # load from disk, or compute and store
-simulate(x; workers = 8, seed = 42) # hit: same entry (`:workers` is ignored)
-load(simulate, x; seed = 42)        # read the cached result or throw Stash.CacheMissError
-@from_cache simulate(x; seed = 42)   # same read using ordinary call syntax
-refresh(simulate, x)                # recompute and atomically replace on success
-exists(simulate, x)                 # Bool, presence only
-cachepath(simulate, x)              # metadata.json path without touching disk
-invalidate!(simulate, x)            # delete this entry; returns Bool
-cache_info(simulate)                # Stash.CacheInfo(entries, size_bytes)
-clear!(simulate)                    # delete all entries for the current version
+sum_squares([1, 2, 3])  # computes 14 and saves it
+sum_squares([1, 2, 3])  # reads 14 from disk
 ```
 
-Use `load` when a notebook should only consume previously computed results.
-It validates the entry and returns its value, including a cached `nothing`.
-If the entry is missing, it throws `Stash.CacheMissError` without running the
-function body or writing to the cache. If another package also exports
-`load`, use `Stash.load(simulate, x)`.
+By default, Stash stores results in `.stash` under the current working
+directory. Use the same working directory to reuse results in another session,
+or give `@stash` an absolute `directory`. Use a directory you trust, since Stash
+loads Julia objects from it.
 
-### Multiple cached methods (declaration form)
+## Install
 
-Declare shared generic-function options once before defining cached methods:
+Stash requires Julia 1.12 or later. To install it from GitHub, run
 
 ```julia
-using Stash
-
-@stash directory="results" namespace="analysis.fit" version="2" function fit end
-
-@stash ignore=(:verbose,) fit(x::Vector; verbose = false) = sum(x)
-@stash fit(x::Matrix) = sum(x; dims = 1)
-fit(x::Number) = x                  # ordinary uncached method
-
-cache_info(fit)                     # both cached methods in version "2"
-clear!(fit)                         # same scope
+import Pkg
+Pkg.add(url="https://github.com/binado/Stash.jl")
 ```
 
-### Custom key types (`Stash.cachekey`)
+## Read a saved result
 
-User-defined structs are not hashed implicitly. Define `Stash.cachekey` to
-project them onto supported built-in values:
+Use `@from_cache` or `Stash.load` when a notebook should consume results from
+an earlier run:
 
 ```julia
-struct Grid
-    lo::Float64
-    hi::Float64
-    n::Int
-end
-
-Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
+@from_cache sum_squares([1, 2, 3])
+Stash.load(sum_squares, [1, 2, 3])
 ```
 
-### Options and contract
+Both throw `Stash.CacheMissError` if the entry is missing. A saved `nothing`
+is a successful read. With a normal call, Stash computes on a miss or when an
+intact entry cannot be restored as the inferred return type. Damaged entries
+raise an error.
 
-- **`directory`** (default `".stash"`): root directory for cache entries.
-- **`namespace`** (default `"<Module>.<name>"`): subdirectory for the function.
-  In Pluto notebooks, pass an explicit stable `namespace` per function and keep
-  result types in a stable, loaded module.
-- **`version`** (default `"1"`): manual cache version. Bump `version` whenever
-  the code, dependencies, external data, `Stash.cachekey` projections, or stored
-  result types change.
-- **`ignore`** (default `()`): per-method tuple of parameter names excluded from
-  the cache key. Ignore a parameter only if it cannot affect the result.
+## Manage saved results
 
-A relative `directory` is resolved against `pwd()` at each operation, so calling
-`cd` mid-session moves the cache; use an absolute path to pin it.
+```julia
+x = [1, 2, 3]
 
-Cache keys include type names as printed by Julia (`show`) and, for
-`Stash.cachekey` types, their module paths. A Julia upgrade that changes type
-printing, or a different defining module (for example a Pluto workspace), yields
-new keys and recomputation: this causes cache misses, never wrong results. Set an
-explicit stable `namespace` and bump `version` as needed.
+Stash.exists(sum_squares, x)       # check whether an entry is present
+Stash.cachepath(sum_squares, x)    # get the path to the entry's metadata
+Stash.refresh(sum_squares, x)      # recompute and replace after success
+Stash.invalidate!(sum_squares, x)  # remove this entry
+Stash.cache_info(sum_squares)      # report entry count and size
+Stash.clear!(sum_squares)          # remove all entries for the current version
+```
 
-Stash hashes all NaNs of the same floating-point type identically, including
-those in arrays. Only cache functions whose results are independent of NaN
-signs and payloads.
+The default version is `"1"`. Give the function a new version when you change
+its implementation, dependencies, external inputs, key projections or result
+types. For example, annotate its definition with `@stash version="2"` to start
+using a fresh set of entries.
 
-Stash sorts `Dict{String,V}` keys before hashing. Only use these dictionaries
-when the result is independent of iteration order. Functions, random number
-generators and array views are unsupported as cache keys.
+## When to use Stash
 
-Each entry lives in `<directory>/<namespace>/<version>/<sha256>/`. Its
-`metadata.json` sidecar records the format, argument digest, result type,
-diagnostic versions, payload filename, and SHA-256 checksums. The referenced
-JLD2 file contains a single `result` dataset and can be opened directly with
-JLD2. Stash publishes the entry by atomically replacing `metadata.json` after
-the payload is complete. `invalidate!` and `clear!` remove the entire digest
-directory, which is reserved for Stash files.
+Use Stash for expensive computations that give the same answer for the same
+input values. For example, a simulation can take a seed and build its own
+random number generator. Passing a different seed gives you a separate entry.
 
-A failed `refresh` preserves any existing good entry. A corrupted entry raises
-`Stash.StorageFormatError` or `Stash.DigestMismatchError`.
-An intact entry whose type cannot be rebuilt (for example, the defining module
-is not loaded) or no longer matches the inferred return type is recomputed and
-replaced by a `@stash` call, while `load` and `@from_cache` throw
-`Stash.StorageFormatError`. Checksums detect
-accidental corruption only; always use a trusted cache root.
+Stash treats a vector and its copy as the same input. That's fine for
+`sum_squares`, but it matters if your function checks object identity.
 
-Only a missing or unrestorable entry triggers automatic computation. Errors raised by
-restoration hooks propagate to the caller, including missing-file errors.
+```julia
+x = [1, 2, 3]
+x == copy(x)   # true, the contents match
+x === copy(x)  # false, these are two different vectors
+```
+
+Leave functions that depend on identity or shared storage uncached. A result
+loaded from disk may also be a fresh copy. If a function writes a report or
+mutates an input, remember that a cache hit skips that work too.
+
+Use string-keyed dictionaries only when their iteration order cannot affect the
+result. Stash sorts their keys before hashing. It also treats all NaNs of a given
+type alike, so the result must be independent of NaN signs and payloads. Custom
+argument types need an explicit `Stash.cachekey` projection.
+
+See the [documentation](https://binado.github.io/Stash.jl/dev/) for supported
+types, custom key projections, configuration, and the full API.
 
 ## License
 

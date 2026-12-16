@@ -2,9 +2,15 @@ using SHA
 using Stash
 using Test
 
+function fixture_digest(namespace, version, signature, args::NamedTuple)
+    cfg = Stash.CacheConfig(".stash", namespace, version)
+    retained = map(Tuple, Tuple(pairs(args)))
+    return Stash.call_digest(cfg, signature, retained)
+end
+
 @testset "Golden digests and scalar encodings" begin
     @testset "Golden vectors" begin
-        d1 = Stash.call_digest(
+        d1 = fixture_digest(
             "MyMod.f",
             "1",
             "f(x::Int64; seed::Int64 = 42)",
@@ -14,16 +20,10 @@ using Test
         @test length(d1) == 64
         @test all(c -> c in '0':'9' || c in 'a':'f', d1)
 
-        cfg = Stash.CacheConfig(".stash", "MyMod.f", "1")
-        @test Stash.call_digest(cfg, "f(x::Int64; seed::Int64 = 42)", (x = 7, seed = 42)) == d1
-        @test Stash.call_digest(cfg, "f(x::Int64; seed::Int64 = 42)", (:x => 7, :seed => 42)) == d1
-        @test Stash.call_digest(cfg, "f(x::Int64; seed::Int64 = 42)", ["x" => 7, "seed" => 42]) == d1
-
-        d2 = Stash.call_digest("MyMod.f", "1", "f()", (;))
+        d2 = fixture_digest("MyMod.f", "1", "f()", (;))
         @test d2 == "7914dc829ac0fcd5fe41a0054ef6086f41cb1d2d96555721e78930fcfd6ffdf0"
-        @test Stash.call_digest("MyMod.f", "1", "f()", ()) == d2
 
-        d3 = Stash.call_digest(
+        d3 = fixture_digest(
             "MyMod.scalars",
             "2",
             "g(a, b, c, d, e, f, g, h, i, j)",
@@ -58,22 +58,22 @@ using Test
     end
 
     @testset "Envelope sensitivity and framing" begin
-        base = Stash.call_digest("ns", "1", "f(a, b)", (a = 1, b = 2))
-        @test Stash.call_digest("ns2", "1", "f(a, b)", (a = 1, b = 2)) != base
-        @test Stash.call_digest("ns", "2", "f(a, b)", (a = 1, b = 2)) != base
-        @test Stash.call_digest("ns", "1", "f(a, b)::Int", (a = 1, b = 2)) != base
-        @test Stash.call_digest("ns", "1", "f(a, b)", (b = 2, a = 1)) != base
-        @test Stash.call_digest("ns", "1", "f(a, b)", (a = 1, c = 2)) != base
-        @test Stash.call_digest("ns", "1", "f(a, b)", (a = 1,)) != base
+        base = fixture_digest("ns", "1", "f(a, b)", (a = 1, b = 2))
+        @test fixture_digest("ns2", "1", "f(a, b)", (a = 1, b = 2)) != base
+        @test fixture_digest("ns", "2", "f(a, b)", (a = 1, b = 2)) != base
+        @test fixture_digest("ns", "1", "f(a, b)::Int", (a = 1, b = 2)) != base
+        @test fixture_digest("ns", "1", "f(a, b)", (b = 2, a = 1)) != base
+        @test fixture_digest("ns", "1", "f(a, b)", (a = 1, c = 2)) != base
+        @test fixture_digest("ns", "1", "f(a, b)", (a = 1,)) != base
 
         # Length prefixes prevent boundary ambiguity across adjacent strings.
-        @test Stash.call_digest("ab", "c", "sig", (;)) !=
-            Stash.call_digest("a", "bc", "sig", (;))
-        @test Stash.call_digest("ns", "ab", "c", (;)) !=
-            Stash.call_digest("ns", "a", "bc", (;))
+        @test fixture_digest("ab", "c", "sig", (;)) !=
+            fixture_digest("a", "bc", "sig", (;))
+        @test fixture_digest("ns", "ab", "c", (;)) !=
+            fixture_digest("ns", "a", "bc", (;))
 
         # Leaf lengths and child counts keep nested values unambiguous.
-        digest_of(v) = Stash.call_digest("ns", "1", "f(x)", (x = v,))
+        digest_of(v) = fixture_digest("ns", "1", "f(x)", (x = v,))
         @test digest_of(("ab", "c")) != digest_of(("a", "bc"))
         @test digest_of(Any["ab", "c"]) != digest_of(Any["a", "bc"])
         @test digest_of(Any[Any[1], 2]) != digest_of(Any[1, Any[2]])
@@ -119,7 +119,7 @@ using Test
     end
 
     @testset "Type distinctions" begin
-        digest_of(v) = Stash.call_digest("ns", "1", "f(x)", (x = v,))
+        digest_of(v) = fixture_digest("ns", "1", "f(x)", (x = v,))
 
         numeric_ones = Any[
             true,
@@ -152,7 +152,7 @@ using Test
     end
 
     @testset "Signed zero and canonical NaNs" begin
-        digest_of(v) = Stash.call_digest("ns", "1", "f(x)", (x = v,))
+        digest_of(v) = fixture_digest("ns", "1", "f(x)", (x = v,))
 
         @test digest_of(Float16(-0.0)) != digest_of(Float16(0.0))
         @test digest_of(Float32(-0.0)) != digest_of(Float32(0.0))
@@ -188,7 +188,7 @@ using Test
     end
 
     @testset "Complex components" begin
-        digest_of(v) = Stash.call_digest("ns", "1", "f(z)", (z = v,))
+        digest_of(v) = fixture_digest("ns", "1", "f(z)", (z = v,))
 
         @test digest_of(Complex(1.0, 2.0)) != digest_of(Complex(2.0, 1.0))
         @test digest_of(Complex(1.0, 0.0)) != digest_of(1.0)
@@ -207,7 +207,7 @@ using Test
     @testset "Unsupported values" begin
         for bad in (sin, SubString("abc", 1:2), BigFloat(1.0), 1 // 2, missing)
             err = try
-                Stash.call_digest("ns", "1", "f(arg)", (arg = bad,))
+                fixture_digest("ns", "1", "f(arg)", (arg = bad,))
                 nothing
             catch e
                 e
@@ -217,7 +217,7 @@ using Test
         end
 
         err_complex = try
-            Stash.call_digest("ns", "1", "f(z)", (z = Complex(BigFloat(1.0), BigFloat(2.0)),))
+            fixture_digest("ns", "1", "f(z)", (z = Complex(BigFloat(1.0), BigFloat(2.0)),))
             nothing
         catch e
             e
@@ -240,7 +240,7 @@ module GoldenFixtures
 end
 
 @testset "Collection and projection golden vectors" begin
-    d_tuple = Stash.call_digest(
+    d_tuple = fixture_digest(
         "MyMod.col",
         "1",
         "h(t, nt)",
@@ -248,7 +248,7 @@ end
     )
     @test d_tuple == "9797df0788758c7f690f5da9bbf063ba7744a156aa009befbfb922e96da91ec0"
 
-    d_vec_dict = Stash.call_digest(
+    d_vec_dict = fixture_digest(
         "MyMod.col",
         "1",
         "h(v, d)",
@@ -256,7 +256,7 @@ end
     )
     @test d_vec_dict == "977fa4f84176fdfd8a74f46a35c55fcac7b7d8399cb1d388b2f418570ea0c128"
 
-    d_dense = Stash.call_digest(
+    d_dense = fixture_digest(
         "MyMod.col",
         "1",
         "h(m, z)",
@@ -267,7 +267,7 @@ end
     )
     @test d_dense == "214ea6d282b2021d38f20efdaddb8b8491478b4c905b378d67c666aa4bdfdb57"
 
-    d_proj = Stash.call_digest(
+    d_proj = fixture_digest(
         "MyMod.col",
         "1",
         "h(g)",
