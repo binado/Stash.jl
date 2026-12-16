@@ -1,6 +1,6 @@
 name = "Stash"
 uuid = "69cc3d5a-d94f-4176-a504-836cb46419f8"
-version = "0.1.0-DEV"
+version = "0.1.0"
 authors = ["Bernardo Porto Veronese <36862109+binado@users.noreply.github.com>"]
 
 [deps]
