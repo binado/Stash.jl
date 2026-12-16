@@ -334,7 +334,12 @@ end
 # Call envelope
 #
 
-function call_digest(config::CacheConfig, method_sig::AbstractString, bound_args::Tuple)
+# `bound_args` is a tuple of `(name::Symbol, value)` pairs in declaration order.
+function call_digest(
+        config::CacheConfig,
+        method_sig::AbstractString,
+        bound_args::Tuple{Vararg{Tuple{Symbol, T} where {T}}},
+    )
     enc = DigestEncoder()
     feed_utf8!(enc, KEY_FORMAT_ID)
     feed_utf8!(enc, config.namespace)

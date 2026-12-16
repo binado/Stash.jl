@@ -120,14 +120,9 @@ namespace_dir(cfg::CacheConfig) = joinpath(cache_root(cfg), cfg.namespace)
 version_dir(cfg::CacheConfig) = joinpath(namespace_dir(cfg), cfg.version)
 
 function entry_path(cfg::CacheConfig, digest::AbstractString)
-    cfg = validate_config(cfg)
     is_hex_digest(digest) ||
         throw(ArgumentError("digest must be 64 lowercase hexadecimal characters"))
     return joinpath(version_dir(cfg), digest, METADATA_FILENAME)
-end
-
-function cachepath(cfg::CacheConfig, digest::AbstractString)
-    return entry_path(cfg, digest)
 end
 
 # Check that a namespace or version directory is absent or a safe real directory.

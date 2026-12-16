@@ -147,13 +147,14 @@ function validate_ignore(
     return map(name -> name === Symbol("") || !(name in ignore), all_names)
 end
 
+# `bound_args` matches `call_digest`: a tuple of `(name::Symbol, value)` pairs.
 @inline filter_retained(::Tuple{}, ::Tuple{}) = ()
 @inline function filter_retained(
         mask::Tuple{Bool, Vararg{Bool}},
-        pairs::Tuple{Any, Vararg{Any}},
+        bound_args::Tuple{Any, Vararg{Any}},
     )
-    rest = filter_retained(Base.tail(mask), Base.tail(pairs))
-    return first(mask) ? (first(pairs), rest...) : rest
+    rest = filter_retained(Base.tail(mask), Base.tail(bound_args))
+    return first(mask) ? (first(bound_args), rest...) : rest
 end
 
 function parse_stash_options(raw_opts)
