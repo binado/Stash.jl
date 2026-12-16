@@ -20,15 +20,25 @@ jobs:
       fail-fast: false
       matrix:
         julia: ['1.12', '1']
+        dependencies: [latest]
+        include:
+          - julia: '1.12'
+            dependencies: minimum
     steps:
       - uses: actions/checkout@v4
       - uses: julia-actions/setup-julia@v2
         with:
           version: ${{ matrix.julia }}
       - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-downgrade-compat@v2
+        if: matrix.dependencies == 'minimum'
+        with:
+          mode: deps
+          julia_version: ${{ matrix.julia }}
       - uses: julia-actions/julia-runtest@v1
         with:
           coverage: 'false'
+          allow_reresolve: ${{ matrix.dependencies != 'minimum' }}
   format:
     runs-on: ubuntu-latest
     steps:
