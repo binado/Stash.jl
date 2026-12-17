@@ -86,28 +86,23 @@ using Test
     end
 
     @testset "Configuration validation" begin
-        cfg = Stash.validate_config(".stash", "MyMod.fit", "1")
-        @test cfg == Stash.CacheConfig(".stash", "MyMod.fit", "1")
+        cfg = Stash.validate_config(".stash/MyMod.fit", "1")
+        @test cfg == Stash.CacheConfig(".stash/MyMod.fit", "1")
 
-        @test_throws ArgumentError Stash.validate_config("", "ns", "1")
-        @test_throws ArgumentError Stash.validate_config(".stash", "", "1")
-        @test_throws ArgumentError Stash.validate_config(".stash", ".", "1")
-        @test_throws ArgumentError Stash.validate_config(".stash", "..", "1")
-        @test_throws ArgumentError Stash.validate_config(".stash", "a/b", "1")
-        @test_throws ArgumentError Stash.validate_config(".stash", "a\\b", "1")
-        @test_throws ArgumentError Stash.validate_config(".stash", "a\0b", "1")
-        @test_throws ArgumentError Stash.validate_config(".stash", "ns", "")
-        @test_throws ArgumentError Stash.validate_config(".stash", "ns", "..")
-        @test_throws ArgumentError Stash.validate_config(".stash", "ns", "1/2")
+        @test_throws ArgumentError Stash.validate_config("", "1")
+        @test_throws ArgumentError Stash.validate_config("a\0b", "1")
+        @test_throws ArgumentError Stash.validate_config(".stash", "")
+        @test_throws ArgumentError Stash.validate_config(".stash", ".")
+        @test_throws ArgumentError Stash.validate_config(".stash", "..")
+        @test_throws ArgumentError Stash.validate_config(".stash", "a/b")
+        @test_throws ArgumentError Stash.validate_config(".stash", "a\\b")
+        @test_throws ArgumentError Stash.validate_config(".stash", "a\0b")
 
         mod = Module(:InvalidConfigTests)
         Core.eval(mod, :(using Stash))
         for option in (
                 :(@stash directory = 1 invalid_directory(x) = x),
-                :(@stash namespace = 1 invalid_namespace(x) = x),
-                :(@stash namespace = nothing invalid_null_namespace(x) = x),
                 :(@stash version = 1 invalid_version(x) = x),
-                :(@stash namespace = nothing function invalid_declaration_namespace end),
                 :(@stash version = 1 function invalid_declaration_version end),
             )
             @test_throws ArgumentError Core.eval(mod, option)
@@ -120,6 +115,7 @@ using Test
     include("atomic.jl")
     include("digest.jl")
     include("management.jl")
+    include("directory.jl")
     include("calls.jl")
     include("inference.jl")
     include("processes.jl")

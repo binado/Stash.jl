@@ -24,7 +24,7 @@ module CallsTestMod
         return 100
     end
 
-    @stash directory = ROOT version = "1" ignore = (:workers,) function sim(
+    @stash directory = joinpath(ROOT, "sim") version = "1" ignore = (:workers,) function sim(
             x::Int,
             y::Int = next_pos();
             seed::Int = next_kw(),
@@ -34,11 +34,11 @@ module CallsTestMod
         return x + y + seed
     end
 
-    @stash directory = ROOT version = "1" function over end
+    @stash directory = joinpath(ROOT, "over") version = "1" function over end
     @stash ignore = (:x,) over(x::Int) = (EXECS[] += 1; (:int, x))
     @stash ignore = (:x,) over(x::Float64) = (EXECS[] += 1; (:float, x))
 
-    @stash directory = ROOT version = "1" ignore = (:args, :kwargs) function ign_bundles(
+    @stash directory = joinpath(ROOT, "ign_bundles") version = "1" ignore = (:args, :kwargs) function ign_bundles(
             x::Int,
             args...;
             k::Int = 1,
@@ -48,7 +48,7 @@ module CallsTestMod
         return (x, k, length(args), length(kwargs))
     end
 
-    @stash directory = ROOT version = "1" function kept_bundles(
+    @stash directory = joinpath(ROOT, "kept_bundles") version = "1" function kept_bundles(
             x::Int,
             args...;
             k::Int = 1,
@@ -58,27 +58,27 @@ module CallsTestMod
         return (x, args, k, Tuple(pairs(kwargs)))
     end
 
-    @stash directory = ROOT version = "1" function mixed end
+    @stash directory = joinpath(ROOT, "mixed") version = "1" function mixed end
     @stash mixed(x::Any) = (EXECS[] += 1; (:cached_any, x))
     mixed(x::Int) = (EXECS[] += 1; (:uncached_int, x))
 
-    @stash directory = ROOT version = "1" reqkw(x; a::Int) = x + a
+    @stash directory = joinpath(ROOT, "reqkw") version = "1" reqkw(x; a::Int) = x + a
     uncached_fn(x) = x
 
     @stash directory = joinpath(ROOT, "no_io_root") version = "1" f_any(x) = 1
 
-    @stash directory = ROOT version = "1" function f_race(x::Int)
+    @stash directory = joinpath(ROOT, "f_race") version = "1" function f_race(x::Int)
         EXECS[] += 1
         return x * 2
     end
 
-    @stash directory = ROOT version = "1" function compute(x::Int)::Int
+    @stash directory = joinpath(ROOT, "compute") version = "1" function compute(x::Int)::Int
         EXECS[] += 1
         MODE[] === :throw && error("boom in compute")
         return x + 100
     end
 
-    @stash directory = ROOT version = "1" function flex(x::Int)
+    @stash directory = joinpath(ROOT, "flex") version = "1" function flex(x::Int)
         EXECS[] += 1
         MODE[] === :bad_ret && return sin
         return x + 1
@@ -98,7 +98,7 @@ module CallsTestMod
     JLD2.rconvert(::Type{FileBackedValue}, wire::FileBackedWire) =
         FileBackedValue(wire.path, read(wire.path, String))
 
-    @stash directory = ROOT function file_backed(path::String)
+    @stash directory = joinpath(ROOT, "file_backed") function file_backed(path::String)
         EXECS[] += 1
         return FileBackedValue(path, "computed")
     end

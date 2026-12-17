@@ -2,30 +2,25 @@ using SHA
 using Stash
 using Test
 
-function fixture_digest(namespace, version, signature, args::NamedTuple)
-    cfg = Stash.CacheConfig(".stash", namespace, version)
+function fixture_digest(signature, args::NamedTuple)
     retained = map(Tuple, Tuple(pairs(args)))
-    return Stash.call_digest(cfg, signature, retained)
+    return Stash.call_digest(signature, retained)
 end
 
 @testset "Golden digests and scalar encodings" begin
     @testset "Golden vectors" begin
         d1 = fixture_digest(
-            "MyMod.f",
-            "1",
             "f(x::Int64; seed::Int64 = 42)",
             (x = 7, seed = 42),
         )
-        @test d1 == "2249b9bedaa0dcb5108af283e240990842a719c1645829c65533075c17553b7d"
+        @test d1 == "82978159848a888f150b09c4701304e04b8affc799f0c170ef8b7292fb75c424"
         @test length(d1) == 64
         @test all(c -> c in '0':'9' || c in 'a':'f', d1)
 
-        d2 = fixture_digest("MyMod.f", "1", "f()", (;))
-        @test d2 == "7914dc829ac0fcd5fe41a0054ef6086f41cb1d2d96555721e78930fcfd6ffdf0"
+        d2 = fixture_digest("f()", (;))
+        @test d2 == "50c7dff65adac7c21745e33b640145481413c201fb17b42143b133eaeec68b1c"
 
         d3 = fixture_digest(
-            "MyMod.scalars",
-            "2",
             "g(a, b, c, d, e, f, g, h, i, j)",
             (
                 a = nothing,
@@ -40,14 +35,12 @@ end
                 j = 'λ',
             ),
         )
-        @test d3 == "082c9147be364333597be31acd0d631eca57304b9a225cb58e001d9b77cc5566"
+        @test d3 == "40b0ba5cff10c0a45aacda8c12bbad1e405b4ff3e24b3adc60814e188c6d77f3"
 
         # Independent byte-level verification of the call envelope and format id.
         io = IOBuffer()
         write_str = (out, s) -> (write(out, htol(UInt64(ncodeunits(s)))); write(out, codeunits(s)))
-        write_str(io, "Stash.key.v2")
-        write_str(io, "MyMod.f")
-        write_str(io, "1")
+        write_str(io, "Stash.key.v3")
         write_str(io, "f(x::Int64; seed::Int64 = 42)")
         write(io, htol(UInt64(2)))
         write_str(io, "x")
@@ -58,33 +51,30 @@ end
     end
 
     @testset "Envelope sensitivity and framing" begin
-        base = fixture_digest("ns", "1", "f(a, b)", (a = 1, b = 2))
-        @test fixture_digest("ns2", "1", "f(a, b)", (a = 1, b = 2)) != base
-        @test fixture_digest("ns", "2", "f(a, b)", (a = 1, b = 2)) != base
-        @test fixture_digest("ns", "1", "f(a, b)::Int", (a = 1, b = 2)) != base
-        @test fixture_digest("ns", "1", "f(a, b)", (b = 2, a = 1)) != base
-        @test fixture_digest("ns", "1", "f(a, b)", (a = 1, c = 2)) != base
-        @test fixture_digest("ns", "1", "f(a, b)", (a = 1,)) != base
+        base = fixture_digest("f(a, b)", (a = 1, b = 2))
+        @test fixture_digest("f(a, b)::Int", (a = 1, b = 2)) != base
+        @test fixture_digest("f(a, b)", (b = 2, a = 1)) != base
+        @test fixture_digest("f(a, b)", (a = 1, c = 2)) != base
+        @test fixture_digest("f(a, b)", (a = 1,)) != base
 
         # Length prefixes prevent boundary ambiguity across adjacent strings.
-        @test fixture_digest("ab", "c", "sig", (;)) !=
-            fixture_digest("a", "bc", "sig", (;))
-        @test fixture_digest("ns", "ab", "c", (;)) !=
-            fixture_digest("ns", "a", "bc", (;))
+        @test fixture_digest("f(ab, c)", (ab = "c", c = "ab")) !=
+            fixture_digest("f(a, bc)", (a = "bc", bc = "a"))
+        @test fixture_digest("sig", (ab = 1,)) != fixture_digest("sigab", (;))
 
         # Leaf lengths and child counts keep nested values unambiguous.
-        digest_of(v) = fixture_digest("ns", "1", "f(x)", (x = v,))
+        digest_of(v) = fixture_digest("f(x)", (x = v,))
         @test digest_of(("ab", "c")) != digest_of(("a", "bc"))
         @test digest_of(Any["ab", "c"]) != digest_of(Any["a", "bc"])
         @test digest_of(Any[Any[1], 2]) != digest_of(Any[1, Any[2]])
         @test digest_of(Any[Any[], Any[1]]) != digest_of(Any[Any[1], Any[]])
         @test digest_of(Dict("a" => "bc")) != digest_of(Dict("ab" => "c"))
 
-        # Independent byte-level construction of the v2 layout.
+        # Independent byte-level construction of the v3 layout.
         write_text = (out, s) -> write(out, htol(UInt64(ncodeunits(s))), codeunits(s))
         function envelope()
             io = IOBuffer()
-            for s in ("Stash.key.v2", "ns", "1", "f(x)")
+            for s in ("Stash.key.v3", "f(x)")
                 write_text(io, s)
             end
             write(io, htol(UInt64(1)))
@@ -119,7 +109,7 @@ end
     end
 
     @testset "Type distinctions" begin
-        digest_of(v) = fixture_digest("ns", "1", "f(x)", (x = v,))
+        digest_of(v) = fixture_digest("f(x)", (x = v,))
 
         numeric_ones = Any[
             true,
@@ -152,7 +142,7 @@ end
     end
 
     @testset "Signed zero and canonical NaNs" begin
-        digest_of(v) = fixture_digest("ns", "1", "f(x)", (x = v,))
+        digest_of(v) = fixture_digest("f(x)", (x = v,))
 
         @test digest_of(Float16(-0.0)) != digest_of(Float16(0.0))
         @test digest_of(Float32(-0.0)) != digest_of(Float32(0.0))
@@ -188,7 +178,7 @@ end
     end
 
     @testset "Complex components" begin
-        digest_of(v) = fixture_digest("ns", "1", "f(z)", (z = v,))
+        digest_of(v) = fixture_digest("f(z)", (z = v,))
 
         @test digest_of(Complex(1.0, 2.0)) != digest_of(Complex(2.0, 1.0))
         @test digest_of(Complex(1.0, 0.0)) != digest_of(1.0)
@@ -207,7 +197,7 @@ end
     @testset "Unsupported values" begin
         for bad in (sin, SubString("abc", 1:2), BigFloat(1.0), 1 // 2, missing)
             err = try
-                fixture_digest("ns", "1", "f(arg)", (arg = bad,))
+                fixture_digest("f(arg)", (arg = bad,))
                 nothing
             catch e
                 e
@@ -217,7 +207,7 @@ end
         end
 
         err_complex = try
-            fixture_digest("ns", "1", "f(z)", (z = Complex(BigFloat(1.0), BigFloat(2.0)),))
+            fixture_digest("f(z)", (z = Complex(BigFloat(1.0), BigFloat(2.0)),))
             nothing
         catch e
             e
@@ -241,37 +231,29 @@ end
 
 @testset "Collection and projection golden vectors" begin
     d_tuple = fixture_digest(
-        "MyMod.col",
-        "1",
         "h(t, nt)",
         (t = (1, "two", :three), nt = (a = 1.5, b = (true, nothing))),
     )
-    @test d_tuple == "9797df0788758c7f690f5da9bbf063ba7744a156aa009befbfb922e96da91ec0"
+    @test d_tuple == "0dae582d3798c679b94255c04fc16b1dc47c2aa734fc366e29cd818e60158c43"
 
     d_vec_dict = fixture_digest(
-        "MyMod.col",
-        "1",
         "h(v, d)",
         (v = ["alpha", "beta"], d = Dict("b" => 2, "a" => 1)),
     )
-    @test d_vec_dict == "977fa4f84176fdfd8a74f46a35c55fcac7b7d8399cb1d388b2f418570ea0c128"
+    @test d_vec_dict == "ed4af5e1682f21c1b2eaf081d8360420a18a147bf56b4b3d2af2747914c3a55c"
 
     d_dense = fixture_digest(
-        "MyMod.col",
-        "1",
         "h(m, z)",
         (
             m = Float64[1.0 3.0; 2.0 -0.0],
             z = Complex{Float64}[Complex(NaN, 1.0), Complex(2.0, -0.0)],
         ),
     )
-    @test d_dense == "214ea6d282b2021d38f20efdaddb8b8491478b4c905b378d67c666aa4bdfdb57"
+    @test d_dense == "a48deb40931f3a31b8e0ffda95c6fed5ef54564e29864f1eb1981b86920c7fe6"
 
     d_proj = fixture_digest(
-        "MyMod.col",
-        "1",
         "h(g)",
         (g = GoldenFixtures.Grid(0.0, 1.0, 10),),
     )
-    @test d_proj == "6382a1057526537fc64876b556b9f1d259ab337354ebee270ef1b9944fc63b96"
+    @test d_proj == "9581115dc5a3a954b929c00b33592edbd580633b3c0b0694bb038f1c17855276"
 end

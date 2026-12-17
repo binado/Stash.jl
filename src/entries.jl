@@ -27,7 +27,7 @@ function refresh end
 function resolve_call_target(f, args...; kwargs...)
     bc = bind_call(f, args...; kwargs...)
     cfg = resolve_cache_config(f)
-    digest = call_digest(cfg, bc.signature, bc.retained)
+    digest = call_digest(bc.signature, bc.retained)
     return bc, cfg, digest
 end
 
@@ -58,7 +58,7 @@ function stash_call(
         args::A,
     ) where {F, Impl, R <: Tuple, A <: Tuple}
     cfg = resolve_cache_config(f)
-    digest = call_digest(cfg, signature, retained)
+    digest = call_digest(signature, retained)
     path = entry_path(cfg, digest)
     T = infer_return_type(impl, A)
     hit = try_read_entry(cfg, path, digest, T; strict = false)

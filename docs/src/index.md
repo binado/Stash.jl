@@ -39,9 +39,9 @@ Prefix a call with `@from_cache` to require an existing result. For example,
 `result = @from_cache simulate(x; seed = 42)` leaves the call itself unchanged.
 
 Use `Stash.load(simulate, x; seed = 42)` in a notebook that consumes results from
-another session. Both sessions must use the same cache directory, namespace,
-version, method signature and retained arguments. In Pluto, choose an explicit
-namespace and an absolute directory shared by both notebooks.
+another session. Both sessions must use the same cache directory, version,
+method signature and retained arguments. In Pluto, choose an explicit, absolute
+directory shared by both notebooks.
 
 Like a normal call, `Stash.load` evaluates argument defaults and validates the stored
 result. It never runs the cached body or writes a new entry. A missing entry
@@ -52,12 +52,12 @@ when handling an absent result.
 ## Multiple cached methods (declaration form)
 
 To cache multiple methods on the same generic function, declare the shared
-options (`directory`, `namespace`, `version`) once before defining the methods:
+options (`directory`, `version`) once before defining the methods:
 
 ```julia
 using Stash
 
-@stash directory="results" namespace="analysis.fit" version="2" function fit end
+@stash directory="results/analysis.fit" version="2" function fit end
 
 @stash ignore=(:verbose,) fit(x::Vector; verbose = false) = sum(x)
 @stash fit(x::Matrix) = sum(x; dims = 1)
@@ -75,14 +75,20 @@ method raises `ArgumentError`.
 
 | Option | Default | Scope | Meaning |
 | --- | --- | --- | --- |
-| `directory` | `".stash"` | Generic function | Nonempty root directory for entries |
-| `namespace` | `"<Module>.<name>"` | Generic function | Subdirectory identifying the function |
-| `version` | `"1"` | Generic function | Manual cache version |
+| `directory` | `".stash/<Module>.<name>"` | Generic function | Nonempty directory that identifies the computation |
+| `version` | `"1"` | Generic function | Manual cache version, stored as a subdirectory of `directory` |
 | `ignore` | `()` | Method | Tuple of parameter names excluded from keys |
 
-Use nonempty strings for `namespace` and `version`. Dotted names such as
-`analysis.fit` are valid. The exact names `.` and `..` are reserved, and neither
-option may contain `/`, `\` or a NUL byte.
+`version` must be a nonempty string. The exact names `.` and `..` are reserved,
+and it may not contain `/`, `\` or a NUL byte.
+
+Entries live in `<directory>/<version>/<digest>/`. The directory and version
+locate an entry but are not part of its digest, so moving a function to another
+module does not invalidate its entries when you keep an explicit `directory` and
+`version`. The default directory includes the module and function name, so
+moving the function still changes it. Give each independent computation its own
+directory: two computations that share a directory and version can hit each
+other's entries, and `Stash.clear!` removes both.
 
 A relative directory is resolved against the current working directory each time
 you use the cache. Set an absolute directory to share entries between sessions
@@ -138,12 +144,16 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
 ## Storage, versioning, and safety
 
 - **Layout** — Each entry occupies
-  `<directory>/<namespace>/<version>/<64-hex-sha256>/`. The `metadata.json`
+  `<directory>/<version>/<64-hex-sha256>/`. The `metadata.json`
   sidecar identifies the current JLD2 payload and stores its checksum and the
   entry metadata. The payload contains only the `result` dataset and opens
   directly with JLD2. `Stash.cachepath` returns the path to `metadata.json`.
   `Stash.invalidate!` and `Stash.clear!` remove whole digest directories, which are reserved
   for Stash files.
+- **Integrity trade-off:** The digest covers the method signature and retained
+  arguments only. A matching digest can no longer detect an entry copied from
+  another computation or version, so checksums catch damage but not misplaced
+  entries.
 - **Manual versioning:** You own invalidation. Bump `version` whenever the
   function body, its dependencies, external data, `Stash.cachekey` projections,
   or stored result types change.
@@ -159,8 +169,29 @@ Stash.cachekey(g::Grid) = (g.lo, g.hi, g.n)
 - **Trusted cache roots:** Checksums detect accidental corruption and provide no
   cryptographic authentication. Always use a trusted cache root.
 - **Pluto notebooks:** Pluto assigns ephemeral module names to notebook cells.
-  Pass an explicit, stable `namespace` (such as `namespace="my_notebook.sim"`)
+  Pass an explicit, stable `directory` (such as `directory="cache/my_notebook.sim"`)
   and keep custom result types in a stable, loaded package or module.
+
+## Migrating from `namespace`
+
+The `namespace` option is removed, and `directory` now names the computation.
+Entries move from `<directory>/<namespace>/<version>/` to
+`<directory>/<version>/`, and the digest no longer includes the namespace or
+version (the key format changes from `Stash.key.v2` to `Stash.key.v3`).
+
+```julia
+# Before
+@stash directory="results" namespace="simulation" version="1" function simulate(x) ... end
+
+# After: put the old namespace at the end of the directory
+@stash directory="results/simulation" version="1" function simulate(x) ... end
+```
+
+Every independent computation that used to share a root needs its own
+directory. Reusing a directory and version for two computations risks incorrect
+hits and shared deletion. All existing digests change, so moving the old files
+does not migrate them. Expect a cold run the first time each call is made, then
+delete the old entries when you no longer need them.
 
 ## Errors
 

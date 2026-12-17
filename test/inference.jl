@@ -9,7 +9,7 @@ module InferenceTestMod
 
     const EXEC_COUNT = Ref(0)
 
-    @stash directory = _INFERENCE_ROOT version = "1" function inf_concrete(x::Int; scale::Int = 2)
+    @stash directory = joinpath(_INFERENCE_ROOT, "inf_concrete") version = "1" function inf_concrete(x::Int; scale::Int = 2)
         EXEC_COUNT[] += 1
         return (val = x * scale, tag = "ok")
     end
@@ -18,7 +18,7 @@ module InferenceTestMod
         return (val = x * scale, tag = "ok")
     end
 
-    @stash directory = _INFERENCE_ROOT version = "1" function inf_union(x::Int)
+    @stash directory = joinpath(_INFERENCE_ROOT, "inf_union") version = "1" function inf_union(x::Int)
         EXEC_COUNT[] += 1
         return x > 0 ? x : "nonpositive"
     end
@@ -27,7 +27,7 @@ module InferenceTestMod
         return x > 0 ? x : "nonpositive"
     end
 
-    @stash directory = _INFERENCE_ROOT version = "1" function inf_any(x)
+    @stash directory = joinpath(_INFERENCE_ROOT, "inf_any") version = "1" function inf_any(x)
         EXEC_COUNT[] += 1
         return Ref{Any}(x)[]
     end
@@ -36,7 +36,7 @@ module InferenceTestMod
         return Ref{Any}(x)[]
     end
 
-    @stash directory = _INFERENCE_ROOT version = "1" function inf_nothing(x::Int)
+    @stash directory = joinpath(_INFERENCE_ROOT, "inf_nothing") version = "1" function inf_nothing(x::Int)
         EXEC_COUNT[] += 1
         return nothing
     end
@@ -45,7 +45,7 @@ module InferenceTestMod
         return nothing
     end
 
-    @stash directory = _INFERENCE_ROOT version = "1" function inf_annotated(x::T)::Float64 where {T <: Real}
+    @stash directory = joinpath(_INFERENCE_ROOT, "inf_annotated") version = "1" function inf_annotated(x::T)::Float64 where {T <: Real}
         EXEC_COUNT[] += 1
         return x + 1
     end
@@ -54,7 +54,7 @@ module InferenceTestMod
         return x + 1
     end
 
-    @stash directory = _INFERENCE_ROOT version = "1" function inf_parametric(x::T, y::S) where {T, S}
+    @stash directory = joinpath(_INFERENCE_ROOT, "inf_parametric") version = "1" function inf_parametric(x::T, y::S) where {T, S}
         EXEC_COUNT[] += 1
         return (x, y)
     end

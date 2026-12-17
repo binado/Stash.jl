@@ -16,8 +16,8 @@ sum_squares([1, 2, 3])  # computes 14 and saves it
 sum_squares([1, 2, 3])  # reads 14 from disk
 ```
 
-By default, Stash stores results in `.stash` under the current working
-directory. Use the same working directory to reuse results in another session,
+By default, Stash stores results in `.stash/<Module>.<name>` under the current
+working directory. Use the same working directory to reuse results in another session,
 or give `@stash` an absolute `directory`. Use a directory you trust, since Stash
 loads Julia objects from it.
 

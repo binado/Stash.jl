@@ -15,7 +15,6 @@ end
 
 struct CacheConfig
     directory::String
-    namespace::String
     version::String
 end
 
@@ -37,12 +36,11 @@ function validate_path_component(value, name::AbstractString)
     return String(value)
 end
 
-validate_config(cfg::CacheConfig) = validate_config(cfg.directory, cfg.namespace, cfg.version)
+validate_config(cfg::CacheConfig) = validate_config(cfg.directory, cfg.version)
 
-function validate_config(directory, namespace, version)
+function validate_config(directory, version)
     return CacheConfig(
         validate_directory(directory),
-        validate_path_component(namespace, "namespace"),
         validate_path_component(version, "version"),
     )
 end
@@ -115,9 +113,7 @@ end
 is_hex_digest(s::AbstractString) = is_hex_digest(codeunits(s))
 
 # Resolve paths against `pwd()` at operation time with no filesystem I/O.
-cache_root(cfg::CacheConfig) = abspath(cfg.directory)
-namespace_dir(cfg::CacheConfig) = joinpath(cache_root(cfg), cfg.namespace)
-version_dir(cfg::CacheConfig) = joinpath(namespace_dir(cfg), cfg.version)
+version_dir(cfg::CacheConfig) = joinpath(abspath(cfg.directory), cfg.version)
 
 function entry_path(cfg::CacheConfig, digest::AbstractString)
     is_hex_digest(digest) ||
@@ -125,7 +121,7 @@ function entry_path(cfg::CacheConfig, digest::AbstractString)
     return joinpath(version_dir(cfg), digest, METADATA_FILENAME)
 end
 
-# Check that a namespace or version directory is absent or a safe real directory.
+# Check that a version or entry directory is absent or a safe real directory.
 function check_dir_target(path::String, label::String)
     st = lstat(path)
     st.mode == 0 && return false
@@ -149,7 +145,6 @@ end
 # Return whether the entry has published metadata, checking its path first.
 function check_entry_target(cfg::CacheConfig, digest::AbstractString)
     path = entry_path(cfg, digest)
-    check_dir_target(namespace_dir(cfg), "namespace") || return false
     check_dir_target(version_dir(cfg), "version") || return false
     check_dir_target(dirname(path), "entry") || return false
     return check_file_target(path, "cache metadata")
@@ -180,7 +175,6 @@ end
 
 function safe_version_dir(cfg::CacheConfig)
     cfg = validate_config(cfg)
-    check_dir_target(namespace_dir(cfg), "namespace") || return nothing
     ver_dir = version_dir(cfg)
     check_dir_target(ver_dir, "version") || return nothing
     return ver_dir

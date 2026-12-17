@@ -86,7 +86,7 @@ end
 
             Stash.cachekey(g::GridSpec) = (g.lo, g.hi, g.n)
 
-            @stash directory = CACHE_ROOT namespace = "proc.roundtrip" version = "1" function compute_sample(
+            @stash directory = joinpath(CACHE_ROOT, "proc.roundtrip") version = "1" function compute_sample(
                     g::GridSpec,
                     weights::Vector{Float64},
                 )
@@ -96,14 +96,14 @@ end
                 return SampleResult(TAG[], mat, counts)
             end
 
-            @stash directory = CACHE_ROOT namespace = "proc.race" version = "1" function race_fn(x::Int)
+            @stash directory = joinpath(CACHE_ROOT, "proc.race") version = "1" function race_fn(x::Int)
                 EXECS[] += 1
                 FAIL_MODE[] === :reader_must_not_run && error("reader executed body on existing entry")
                 mat = fill(Float64(x), 4, 4)
                 return SampleResult(TAG[], mat, [x, x + 1])
             end
 
-            @stash directory = CACHE_ROOT namespace = "proc.fail" version = "1" function fail_fn(x::Int)
+            @stash directory = joinpath(CACHE_ROOT, "proc.fail") version = "1" function fail_fn(x::Int)
                 EXECS[] += 1
                 FAIL_MODE[] === :throw && error("boom in fail_fn")
                 FAIL_MODE[] === :bad_ret && return sin

@@ -63,10 +63,8 @@ end
             mod,
             :(@stash directory = "" f_bad_dir(x) = x),
         )
-        @test_throws ArgumentError Core.eval(
-            mod,
-            :(@stash namespace = "a/b" f_bad_ns(x) = x),
-        )
+        @test _macro_arg_error(mod, :(@stash namespace = "ns" f_removed_ns(x) = x)) isa
+            ArgumentError
         @test_throws ArgumentError Core.eval(
             mod,
             :(@stash version = ".." f_bad_ver(x) = x),
@@ -88,19 +86,18 @@ end
         Core.eval(mod, :(custom_dir = "custom_cache"))
         Core.eval(mod, :(@stash single_default(x) = x + 1))
         cfg_default = Stash.cache_config(mod.single_default)
-        @test cfg_default.directory == ".stash"
-        @test cfg_default.namespace == string(mod, ".single_default")
+        @test cfg_default.directory == joinpath(".stash", string(mod, ".single_default"))
         @test cfg_default.version == "1"
 
         Core.eval(
             mod,
-            :(@stash directory = custom_dir namespace = "custom.ns" version = "7" single_custom(x) = x),
+            :(@stash directory = custom_dir version = "7" single_custom(x) = x),
         )
         @test Stash.cache_config(mod.single_custom) ==
-            Stash.CacheConfig("custom_cache", "custom.ns", "7")
+            Stash.CacheConfig("custom_cache", "7")
 
         # Second cached method without declaration is rejected; uncached overload is allowed
-        Core.eval(mod, :(@stash directory = $root inline_only(x::Vector) = sum(x)))
+        Core.eval(mod, :(@stash directory = joinpath($root, "inline_only") inline_only(x::Vector) = sum(x)))
         Core.eval(mod, :(inline_only(x::Number) = x * 2))
         @test mod.inline_only(3) == 6
         @test mod.inline_only([1, 2]) == 3
@@ -116,10 +113,10 @@ end
         # Declaration followed by multiple cached methods and an uncached overload
         Core.eval(
             mod,
-            :(@stash directory = $root namespace = "analysis.fit" version = "2" function fit end),
+            :(@stash directory = $root version = "2" function fit end),
         )
         @test Stash.cache_config(mod.fit) ==
-            Stash.CacheConfig(root, "analysis.fit", "2")
+            Stash.CacheConfig(root, "2")
         @test_throws ArgumentError Core.eval(
             mod,
             :(@stash function fit end),
@@ -131,10 +128,6 @@ end
         @test_throws ArgumentError Core.eval(
             mod,
             :(@stash directory = "other" fit(x::Vector) = sum(x)),
-        )
-        @test_throws ArgumentError Core.eval(
-            mod,
-            :(@stash namespace = "other" fit(x::Vector) = sum(x)),
         )
 
         Core.eval(mod, :(@stash ignore = (:verbose,) fit(x::Vector; verbose = false) = sum(x)))
@@ -189,7 +182,7 @@ end
                     default_hits[] += 1
                     return default_hits[]
                 end
-                @stash directory = $root ignore = (:workers,) function sim(x, y = next_default(); seed = 42, workers = 4)
+                @stash directory = joinpath($root, "sim") ignore = (:workers,) function sim(x, y = next_default(); seed = 42, workers = 4)
                     return (x, y, seed, workers)
                 end
             end,
@@ -224,7 +217,7 @@ end
         Core.eval(
             mod,
             quote
-                @stash directory = $root function varfn(x, args...; k = 1, kwargs...)
+                @stash directory = joinpath($root, "varfn") function varfn(x, args...; k = 1, kwargs...)
                     return (x, args, k, kwargs)
                 end
                 @stash ignore = (:args, :kwargs) function varign(x, args...; k = 1, kwargs...)
@@ -259,11 +252,11 @@ end
         Core.eval(
             mod,
             quote
-                @stash directory = $root function typed_fn(x::T)::Float64 where {T <: Real}
+                @stash directory = joinpath($root, "typed_fn") function typed_fn(x::T)::Float64 where {T <: Real}
                     return x + 1
                 end
 
-                @stash directory = $root function poly end
+                @stash directory = joinpath($root, "poly") function poly end
                 @stash poly(x::Any, y::Int = 1) = (:broad, x, y)
                 @stash poly(x::Int, y::Int) = (:specific_cached, x, y)
                 poly(x::Number) = (:uncached_number, x)
@@ -302,14 +295,14 @@ end
                 next_pos() = (pos_hits[] += 1; 2)
                 next_kw() = (kw_hits[] += 1; 7)
 
-                @stash directory = $root function cached end
+                @stash directory = joinpath($root, "cached") function cached end
                 @stash cached(x, y = next_pos()) = (:broad, x, y)
                 @stash cached(x, y::Int) = (:specific, x, y)
 
-                @stash directory = $root uncached(x, y = next_pos(), z = y + 1) = (:broad, x, y, z)
+                @stash directory = joinpath($root, "uncached") uncached(x, y = next_pos(), z = y + 1) = (:broad, x, y, z)
                 uncached(x, y::Int) = (:uncached, x, y)
 
-                @stash directory = $root function keyword end
+                @stash directory = joinpath($root, "keyword") function keyword end
                 @stash keyword(x, y = next_pos(); seed = 0, tag = :none) = (:broad, x, y, seed, tag)
                 @stash keyword(x::Int, y::Int; seed = next_kw(), tag = :none) = (:specific, x, y, seed, tag)
                 keyword(x::Int) = :positional
@@ -345,8 +338,8 @@ end
     @testset "Parameters can share the function name" begin
         mod = Module(:StashShadowedName)
         Core.eval(mod, :(using Stash))
-        Core.eval(mod, :(@stash directory = $root shadow(shadow = 1) = shadow))
-        Core.eval(mod, :(@stash directory = $root kwshadow(; kwshadow = 2) = kwshadow))
+        Core.eval(mod, :(@stash directory = joinpath($root, "shadow") shadow(shadow = 1) = shadow))
+        Core.eval(mod, :(@stash directory = joinpath($root, "kwshadow") kwshadow(; kwshadow = 2) = kwshadow))
         @test @inferred(mod.shadow()) == 1
         @test @inferred(mod.kwshadow(; kwshadow = 3)) == 3
         @test exists(mod.shadow, 1)

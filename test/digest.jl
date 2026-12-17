@@ -7,7 +7,7 @@ module DigestFixturesA
     using Stash
 
     const ROOT = mktempdir()
-    @stash directory = ROOT namespace = "first_is_signed" first_is_signed(v) = first(v) isa Int8
+    @stash directory = joinpath(ROOT, "first_is_signed") first_is_signed(v) = first(v) isa Int8
 
     struct Point
         x::Int
@@ -98,7 +98,7 @@ end
 Stash.cachekey(::Int128) = "pirated-int128"
 
 @testset "Collections and cachekey projections" begin
-    digest_of(v) = Stash.call_digest(Stash.CacheConfig(".stash", "ns", "1"), "f(x)", ((:x, v),))
+    digest_of(v) = Stash.call_digest("f(x)", ((:x, v),))
 
     function catch_vte(v)
         return try
