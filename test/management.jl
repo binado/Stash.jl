@@ -14,7 +14,7 @@ function _mock_cached_fn end
     @testset "Path construction and relative roots" begin
         mktempdir() do dir1
             mktempdir() do dir2
-                cfg = Stash.CacheConfig(".stash", "MyMod.sim", "2")
+                cfg = Stash.CacheConfig(joinpath(".stash", "MyMod.sim"), "2")
 
                 p1 = cd(dir1) do
                     Stash.entry_path(cfg, DIGEST_A)
@@ -31,7 +31,7 @@ function _mock_cached_fn end
                 @test !ispath(joinpath(dir2, ".stash"))
 
                 abs_root = joinpath(dir1, "abs_cache")
-                abs_cfg = Stash.CacheConfig(abs_root, "MyMod.sim", "1")
+                abs_cfg = Stash.CacheConfig(joinpath(abs_root, "MyMod.sim"), "1")
                 p_abs = cd(dir2) do
                     Stash.entry_path(abs_cfg, DIGEST_B)
                 end
@@ -40,7 +40,7 @@ function _mock_cached_fn end
             end
         end
 
-        cfg = Stash.CacheConfig(".stash", "MyMod.sim", "1")
+        cfg = Stash.CacheConfig(joinpath(".stash", "MyMod.sim"), "1")
         @test_throws ArgumentError Stash.entry_path(cfg, "abc")
         @test_throws ArgumentError Stash.entry_path(cfg, "A"^64)
         @test_throws ArgumentError Stash.entry_path(cfg, "g"^64)
@@ -49,7 +49,7 @@ function _mock_cached_fn end
 
     @testset "Missing directories stay absent" begin
         mktempdir() do root
-            cfg = Stash.CacheConfig(joinpath(root, "missing_root"), "ns", "1")
+            cfg = Stash.CacheConfig(joinpath(joinpath(root, "missing_root"), "ns"), "1")
             @test !Stash.exists(cfg, DIGEST_A)
             @test !Stash.invalidate!(cfg, DIGEST_A)
             @test Stash.cache_info(cfg) == Stash.CacheInfo(0, Int64(0))
@@ -57,7 +57,7 @@ function _mock_cached_fn end
             @test !ispath(joinpath(root, "missing_root"))
 
             mkpath(joinpath(root, "only_root"))
-            cfg2 = Stash.CacheConfig(joinpath(root, "only_root"), "ns", "1")
+            cfg2 = Stash.CacheConfig(joinpath(joinpath(root, "only_root"), "ns"), "1")
             @test !Stash.exists(cfg2, DIGEST_A)
             @test !Stash.invalidate!(cfg2, DIGEST_A)
             @test Stash.cache_info(cfg2) == Stash.CacheInfo(0, Int64(0))
@@ -68,7 +68,7 @@ function _mock_cached_fn end
 
     @testset "Presence and invalidation" begin
         mktempdir() do root
-            cfg = Stash.CacheConfig(root, "ns", "1")
+            cfg = Stash.CacheConfig(joinpath(root, "ns"), "1")
             p = Stash.entry_path(cfg, DIGEST_A)
             mkpath(dirname(p))
             write(p, "corrupt-or-opaque-bytes")
@@ -84,30 +84,6 @@ function _mock_cached_fn end
 
     @testset "Unsafe targets throw StorageFormatError" begin
         mktempdir() do root
-            # Symlink at namespace directory (valid and broken)
-            real_ns = joinpath(root, "real_ns")
-            mkpath(real_ns)
-            sym_ns = joinpath(root, "sym_ns")
-            symlink(real_ns, sym_ns)
-            cfg_sym_ns = Stash.CacheConfig(root, "sym_ns", "1")
-            @test_throws Stash.StorageFormatError Stash.exists(cfg_sym_ns, DIGEST_A)
-            @test_throws Stash.StorageFormatError Stash.invalidate!(cfg_sym_ns, DIGEST_A)
-            @test_throws Stash.StorageFormatError Stash.cache_info(cfg_sym_ns)
-            @test_throws Stash.StorageFormatError Stash.clear!(cfg_sym_ns)
-
-            broken_ns = joinpath(root, "broken_ns")
-            symlink(joinpath(root, "nonexistent"), broken_ns)
-            cfg_broken_ns = Stash.CacheConfig(root, "broken_ns", "1")
-            @test_throws Stash.StorageFormatError Stash.exists(cfg_broken_ns, DIGEST_A)
-            @test_throws Stash.StorageFormatError Stash.cache_info(cfg_broken_ns)
-
-            # Regular file at namespace directory
-            file_ns = joinpath(root, "file_ns")
-            write(file_ns, "not a dir")
-            cfg_file_ns = Stash.CacheConfig(root, "file_ns", "1")
-            @test_throws Stash.StorageFormatError Stash.exists(cfg_file_ns, DIGEST_A)
-            @test_throws Stash.StorageFormatError Stash.cache_info(cfg_file_ns)
-
             # Symlink at version directory
             ns_dir = joinpath(root, "ns")
             real_ver = joinpath(root, "real_ver")
@@ -115,7 +91,7 @@ function _mock_cached_fn end
             mkpath(real_ver)
             sym_ver = joinpath(ns_dir, "sym_ver")
             symlink(real_ver, sym_ver)
-            cfg_sym_ver = Stash.CacheConfig(root, "ns", "sym_ver")
+            cfg_sym_ver = Stash.CacheConfig(joinpath(root, "ns"), "sym_ver")
             @test_throws Stash.StorageFormatError Stash.exists(cfg_sym_ver, DIGEST_A)
             @test_throws Stash.StorageFormatError Stash.invalidate!(cfg_sym_ver, DIGEST_A)
             @test_throws Stash.StorageFormatError Stash.cache_info(cfg_sym_ver)
@@ -124,7 +100,7 @@ function _mock_cached_fn end
             # Symlink, broken symlink, directory, and FIFO at entry path
             ver_dir = joinpath(ns_dir, "1")
             mkpath(ver_dir)
-            cfg = Stash.CacheConfig(root, "ns", "1")
+            cfg = Stash.CacheConfig(joinpath(root, "ns"), "1")
 
             target_file = joinpath(root, "target.jld2")
             write(target_file, "data")
@@ -160,16 +136,16 @@ function _mock_cached_fn end
 
     @testset "Bulk cache_info and clear! preserve neighbors and other versions" begin
         mktempdir() do root
-            cfg_v1 = Stash.CacheConfig(root, "ns", "1")
-            cfg_v2 = Stash.CacheConfig(root, "ns", "2")
-            cfg_other_ns = Stash.CacheConfig(root, "other_ns", "1")
+            cfg_v1 = Stash.CacheConfig(joinpath(root, "ns"), "1")
+            cfg_v2 = Stash.CacheConfig(joinpath(root, "ns"), "2")
+            cfg_other_dir = Stash.CacheConfig(joinpath(root, "other_ns"), "1")
 
             v1_dir = Stash.version_dir(cfg_v1)
             v2_dir = Stash.version_dir(cfg_v2)
-            other_ns_dir = Stash.version_dir(cfg_other_ns)
+            other_dir_path = Stash.version_dir(cfg_other_dir)
             mkpath(v1_dir)
             mkpath(v2_dir)
-            mkpath(other_ns_dir)
+            mkpath(other_dir_path)
 
             # Valid entries in v1
             e1 = Stash.entry_path(cfg_v1, DIGEST_A)
@@ -217,11 +193,11 @@ function _mock_cached_fn end
                 run(`mkfifo $fifo_neighbor`)
             end
 
-            # Entries in other version and other namespace
+            # Entries in other version and other directory
             v2_entry = Stash.entry_path(cfg_v2, DIGEST_A)
             Stash.write_snapshot(v2_entry, DIGEST_A, "version 2")
-            other_ns_entry = Stash.entry_path(cfg_other_ns, DIGEST_A)
-            Stash.write_snapshot(other_ns_entry, DIGEST_A, "other namespace")
+            other_dir_entry = Stash.entry_path(cfg_other_dir, DIGEST_A)
+            Stash.write_snapshot(other_dir_entry, DIGEST_A, "other directory")
 
             info = Stash.cache_info(cfg_v1)
             @test info == Stash.CacheInfo(2, entry_size(e1) + entry_size(e2) + filesize(orphan))
@@ -245,7 +221,7 @@ function _mock_cached_fn end
             @test isdir(sub_dir)
             @test isfile(sub_file)
             @test isfile(v2_entry)
-            @test isfile(other_ns_entry)
+            @test isfile(other_dir_entry)
         end
     end
 
@@ -254,7 +230,7 @@ function _mock_cached_fn end
         @test_throws ArgumentError Stash.clear!(_mock_cached_fn)
 
         mktempdir() do root
-            cfg = Stash.CacheConfig(root, "mock.fn", "1")
+            cfg = Stash.CacheConfig(joinpath(root, "mock.fn"), "1")
             @eval Stash.cache_config(::typeof(_mock_cached_fn)) = $cfg
 
             e1 = Stash.entry_path(cfg, DIGEST_A)

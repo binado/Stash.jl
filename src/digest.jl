@@ -48,7 +48,7 @@ function cachekey end
 #
 # When changing the encoding, bump `KEY_FORMAT_ID` and regenerate the golden
 # digests in `test/golden_digests.jl`. The format ID bump changes every key.
-const KEY_FORMAT_ID = "Stash.key.v2"
+const KEY_FORMAT_ID = "Stash.key.v3"
 
 const TAG_NOTHING = UInt8(0x01)
 const TAG_BOOL = UInt8(0x02)
@@ -336,14 +336,11 @@ end
 
 # `bound_args` is a tuple of `(name::Symbol, value)` pairs in declaration order.
 function call_digest(
-        config::CacheConfig,
         method_sig::AbstractString,
         bound_args::Tuple{Vararg{Tuple{Symbol, T} where {T}}},
     )
     enc = DigestEncoder()
     feed_utf8!(enc, KEY_FORMAT_ID)
-    feed_utf8!(enc, config.namespace)
-    feed_utf8!(enc, config.version)
     feed_utf8!(enc, method_sig)
     feed_u64!(enc, length(bound_args))
     for (name, val) in bound_args

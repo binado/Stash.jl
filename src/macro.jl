@@ -75,9 +75,11 @@ function bind_call(f::Function, args...; kwargs...)
     return binder(args...; kwargs...)::BoundCall
 end
 
-struct DefaultNamespace end
+struct DefaultDirectory end
 
-function prepare_declaration(f, directory, namespace, version)
+default_directory(name) = joinpath(".stash", name)
+
+function prepare_declaration(f, directory, version)
     f isa Function || throw(ArgumentError("@stash target must be a Function"))
     stash_declared(f) && throw(ArgumentError("duplicate @stash declaration for $(f)"))
     has_stash_config(f) && throw(
@@ -85,8 +87,9 @@ function prepare_declaration(f, directory, namespace, version)
             "cannot add @stash declaration for $(f) after inline @stash method definition"
         ),
     )
-    ns = namespace isa DefaultNamespace ? string(parentmodule(f), ".", nameof(f)) : namespace
-    return validate_config(directory, ns, version)
+    dir = directory isa DefaultDirectory ?
+        default_directory(string(parentmodule(f), ".", nameof(f))) : directory
+    return validate_config(dir, version)
 end
 
 function prepare_inline_config(
@@ -94,20 +97,19 @@ function prepare_inline_config(
         name_sym,
         f,
         directory,
-        namespace,
         version,
     )
     if f !== nothing && !(f isa Function)
         throw(ArgumentError("@stash target must be a Function"))
     end
-    ns = if !(namespace isa DefaultNamespace)
-        namespace
+    dir = if !(directory isa DefaultDirectory)
+        directory
     elseif f !== nothing
-        string(parentmodule(f), ".", nameof(f))
+        default_directory(string(parentmodule(f), ".", nameof(f)))
     else
-        string(mod, ".", name_sym)
+        default_directory(string(mod, ".", name_sym))
     end
-    return validate_config(directory, ns, version)
+    return validate_config(dir, version)
 end
 
 function check_method_allowed(f, has_shared_opts::Bool, sig_desc::String)
@@ -115,7 +117,7 @@ function check_method_allowed(f, has_shared_opts::Bool, sig_desc::String)
     if stash_declared(f)
         has_shared_opts && throw(
             ArgumentError(
-                "shared @stash options (directory, namespace, version) cannot be set on a method when a @stash declaration already exists for $(f)"
+                "shared @stash options (directory, version) cannot be set on a method when a @stash declaration already exists for $(f)"
             ),
         )
         return nothing
@@ -159,7 +161,7 @@ end
 
 function parse_stash_options(raw_opts)
     opts = Dict{Symbol, Any}()
-    allowed = (:directory, :namespace, :version, :ignore)
+    allowed = (:directory, :version, :ignore)
     for item in raw_opts
         if !(item isa Expr && (item.head === :(=) || item.head === :kw) && length(item.args) == 2 && item.args[1] isa Symbol)
             throw(ArgumentError("invalid @stash option: $(item)"))
@@ -352,9 +354,8 @@ function expand_declaration(opts, name, mod::Module)
     haskey(opts, :ignore) && throw(ArgumentError("@stash declaration does not accept `ignore`"))
     name isa Symbol || throw(ArgumentError("invalid @stash declaration name: $(name)"))
 
-    dir_expr = get(opts, :directory, ".stash")
+    dir_expr = get(opts, :directory, Expr(:call, GlobalRef(Stash, :DefaultDirectory)))
     ver_expr = get(opts, :version, "1")
-    ns_expr = get(opts, :namespace, Expr(:call, GlobalRef(Stash, :DefaultNamespace)))
     cfg_sym = gensym(:stash_cfg)
 
     return quote
@@ -362,7 +363,6 @@ function expand_declaration(opts, name, mod::Module)
         local $(esc(cfg_sym)) = $(GlobalRef(Stash, :prepare_declaration))(
             $(esc(name)),
             $(esc(dir_expr)),
-            $(esc(ns_expr)),
             $(esc(ver_expr)),
         )
         $(GlobalRef(Stash, :cache_config))(::typeof($(esc(name)))) = $(esc(cfg_sym))
@@ -456,16 +456,14 @@ end
 # Validate and compute the inline configuration, unless a `@stash` declaration
 # for the function already supplies it (then the result is `nothing`).
 function precheck_config_expr(name, mod, opts, syms)
-    dir_expr = get(opts, :directory, ".stash")
+    dir_expr = get(opts, :directory, Expr(:call, GlobalRef(Stash, :DefaultDirectory)))
     ver_expr = get(opts, :version, "1")
-    ns_expr = get(opts, :namespace, Expr(:call, GlobalRef(Stash, :DefaultNamespace)))
     prepare(target) = :(
         $(GlobalRef(Stash, :prepare_inline_config))(
             $(mod),
             $(QuoteNode(name)),
             $target,
             $(esc(dir_expr)),
-            $(esc(ns_expr)),
             $(esc(ver_expr)),
         )
     )
@@ -538,7 +536,7 @@ function expand_definition(opts, def, mod::Module)
     sig_desc = canonical_signature(pos_specs, whereparams)
     has_keywords = !isempty(kw_specs)
     has_shared_opts =
-        haskey(opts, :directory) || haskey(opts, :namespace) || haskey(opts, :version)
+        haskey(opts, :directory) || haskey(opts, :version)
 
     syms = (
         impl = gensym(:stash_impl),
@@ -585,23 +583,24 @@ function for multiple cached methods) on disk using SHA-256 argument keys and
 atomic JLD2 snapshots.
 
 ## Options
-- `directory::AbstractString = ".stash"`: generic-function option; nonempty
-  root directory where entries are stored.
-- `namespace::AbstractString = "<Module>.<name>"`: generic-function option;
-  subdirectory identifying the function. Use a stable explicit `namespace` in
-  notebooks such as Pluto where module names are ephemeral.
+- `directory::AbstractString = ".stash/<Module>.<name>"`: generic-function
+  option; nonempty directory that identifies the computation. Entries are
+  stored in `<directory>/<version>/<digest>/`. The directory and version are
+  not part of the call digest, so give each independent computation its own
+  directory. Use an explicit, stable `directory` in notebooks such as Pluto
+  where module names are ephemeral, or to move a function between modules.
 - `version::AbstractString = "1"`: generic-function option; manual cache
-  version. Bump `version` whenever the implementation, dependencies, key
-  projections, or stored result types change.
+  version and subdirectory of `directory`. Bump `version` whenever the
+  implementation, dependencies, key projections, or stored result types change.
 - `ignore::Tuple{Vararg{Symbol}} = ()`: method-level option; tuple of declared
   parameter names excluded from the cache key. Ignored parameters must not
   affect the return value.
 
 ## Forms
-- **Inline (single cached method):** pass `directory`, `namespace`, `version`,
+- **Inline (single cached method):** pass `directory`, `version`,
   and/or `ignore` directly on the method definition.
 - **Declaration (multiple cached methods):** declare shared options once with
-  `@stash [directory=...] [namespace=...] [version=...] function f end`, then
+  `@stash [directory=...] [version=...] function f end`, then
   attach `@stash [ignore=(...)]` to each cached method. Uncached overloads can
   be defined normally without `@stash`.
 """
