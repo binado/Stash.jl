@@ -10,6 +10,10 @@ on:
         default: "3"
 jobs:
   TagBot:
+    permissions:
+      contents: write # Push version tags and create releases.
+      issues: write # Open an issue if a release must be completed manually.
+      pull-requests: read # Read pull requests for changelog entries.
     if: github.event_name == 'workflow_dispatch' || github.actor == 'JuliaTagBot'
     # ubuntu-slim doesn't support containers, and thus won't work
     runs-on: ubuntu-latest
