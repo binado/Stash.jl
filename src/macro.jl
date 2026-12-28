@@ -215,11 +215,11 @@ ParamSpec(name, var, type = nothing; variadic::Bool = false) =
 with_default(p::ParamSpec, default) =
     ParamSpec(p.name, p.var, p.type, default, true, false)
 
-function parse_pos_param(arg, anon_counter::Ref{Int})
+function parse_pos_param!(arg, anon_counter::Ref{Int})
     if arg isa Symbol
         return ParamSpec(arg, arg)
     elseif arg isa Expr && arg.head === :kw && length(arg.args) == 2
-        inner = parse_pos_param(arg.args[1], anon_counter)
+        inner = parse_pos_param!(arg.args[1], anon_counter)
         inner.variadic && throw(ArgumentError("variadic parameter cannot have a default value"))
         return with_default(inner, arg.args[2])
     elseif arg isa Expr && arg.head === :(::)
@@ -523,7 +523,7 @@ function expand_definition(opts, def, mod::Module)
     whereparams = get(def, :whereparams, Any[])
     anon_counter = Ref(0)
     pos_specs = [
-        parse_pos_param(
+        parse_pos_param!(
             a isa Expr && a.head === :kw ? Expr(:kw, a.args[1], macroexpand(mod, a.args[2])) : a,
             anon_counter,
         ) for a in get(def, :args, Any[])
